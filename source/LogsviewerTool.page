@@ -8,29 +8,18 @@ Title="Logs Viewer"
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
 require_once '/usr/local/emhttp/plugins/logsviewer/include/logsviewer_api.php';
+require_once '/usr/local/emhttp/plugins/logsviewer/include/logsviewer_i18n.php';
 require_once '/usr/local/emhttp/plugins/dynamix/include/Helpers.php';
 
-$cfg = parse_plugin_cfg('logsviewer', true) ?: [];
+$cfg = LogsViewerEndpoint::settings(LogsViewerEndpoint::readCfg());
 
 $lvt_light  = LogsViewerEndpoint::lightTheme();
 $lightClass = $lvt_light ? ' lvt-light' : '';
-
-$_lvt_allowed_fs = ['1.125rem', '1.25rem'];
-$lvt_font_size   = $cfg['TOOL_LOG_FONT_SIZE'] ?? '1.125rem';
-if (!in_array($lvt_font_size, $_lvt_allowed_fs, true)) $lvt_font_size = '1.125rem';
-
-$_lvt_allowed_refresh = ['3', '5', '10', '20'];
-$lvt_refresh_secs     = (string)($cfg['TOOL_REFRESH_SECS'] ?? '5');
-if (!in_array($lvt_refresh_secs, $_lvt_allowed_refresh, true)) $lvt_refresh_secs = '5';
-
-$_lvt_allowed_export = ['txt', 'json', 'csv'];
-$lvt_export_format   = strtolower((string)($cfg['TOOL_EXPORT_FORMAT'] ?? 'txt'));
-if (!in_array($lvt_export_format, $_lvt_allowed_export, true)) $lvt_export_format = 'txt';
 
 $tile_config = [
     'lvToken'      => method_exists('LogsViewerEndpoint', 'generateNonce')
@@ -40,25 +29,28 @@ $tile_config = [
     'defaultTab'   => 'logs',
     'apiUrl'       => '/plugins/logsviewer/include/logsviewer_api.php',
     'tabLoaderUrl' => '/plugins/logsviewer/include/tool-loader.php',
-    'refreshOn'    => ($cfg['TOOL_REFRESH_ENABLED'] ?? '1') === '1',
-    'refreshSecs'  => (int)$lvt_refresh_secs,
-    'autoScroll'   => ($cfg['TOOL_AUTO_SCROLL'] ?? '1') === '1',
-    'pauseOnHover' => ($cfg['TOOL_PAUSE_ON_HOVER'] ?? '1') === '1',
-    'exportFormat' => $lvt_export_format,
+    'locale'       => lv_i18n_init($locale ?? ''),
+    'refreshOn'    => $cfg['TOOL_REFRESH_ENABLED'] === '1',
+    'refreshSecs'  => (int)$cfg['TOOL_REFRESH_SECS'],
+    'autoScroll'   => $cfg['TOOL_AUTO_SCROLL'] === '1',
+    'pauseOnHover' => $cfg['TOOL_PAUSE_ON_HOVER'] === '1',
+    'exportFormat' => $cfg['TOOL_EXPORT_FORMAT'],
+    'utcOffsets'   => array_map(fn($t) => [$t['ts'], $t['offset']], lv_timezone()->getTransitions(time() - 10 * 31536000, time() + 31536000) ?: []),
 ];
 $tile_config_json = json_encode($tile_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
 ?>
 
 <link rel="stylesheet" type="text/css" href="/plugins/logsviewer/css/tool.css?v=<?= @filemtime('/usr/local/emhttp/plugins/logsviewer/css/tool.css') ?: time() ?>">
 <link rel="stylesheet" type="text/css" href="/plugins/logsviewer/css/tool-logs.css?v=<?= @filemtime('/usr/local/emhttp/plugins/logsviewer/css/tool-logs.css') ?: time() ?>">
+<?= lv_i18n_script() ?>
 <script>window.lvToolConfig = <?= $tile_config_json ?>;</script>
 
-<div class="lvt-wrapper<?= $lightClass ?>" style="--lvt-log-font-size: <?= htmlspecialchars($lvt_font_size) ?>;">
+<div class="lvt-wrapper<?= $lightClass ?>"<?= lv_i18n_lang() ?> style="--lvt-log-font-size: <?= htmlspecialchars($cfg['TOOL_LOG_FONT_SIZE']) ?>;">
 
   <div class="lvt-panel" id="lvtPanel">
     <div class="lvt-loading" id="lvtLoading">
       <div class="lvt-loading__spinner"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i></div>
-      <div class="lvt-loading__text">Loading…</div>
+      <div class="lvt-loading__text"><?= lv_e('Loading…') ?></div>
     </div>
   </div>
 

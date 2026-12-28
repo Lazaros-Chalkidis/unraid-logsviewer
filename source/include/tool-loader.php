@@ -1,11 +1,12 @@
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
 require_once __DIR__ . '/logsviewer_api.php';
+require_once __DIR__ . '/logsviewer_i18n.php';
 
 if (($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') !== 'XMLHttpRequest') {
     http_response_code(403);
@@ -29,6 +30,8 @@ if (!is_file($template)) {
     exit;
 }
 
-$cfg = parse_plugin_cfg('logsviewer', true) ?: [];
+$cfg = LogsViewerEndpoint::settings(LogsViewerEndpoint::readCfg());
+
+lv_i18n_init($_GET['locale'] ?? '');
 
 include $template;

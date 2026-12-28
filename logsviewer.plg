@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
  <!ENTITY name "logsviewer">
  <!ENTITY author "Lazaros Chalkidis">
- <!ENTITY version "2026.11.22">
+ <!ENTITY version "2026.12.28">
  <!ENTITY branch "main">
  <!ENTITY gitURL "https://github.com/Lazaros-Chalkidis/unraid-logsviewer">
  <!ENTITY pluginURL "&gitURL;/releases/download/&version;/&name;-&version;.txz">
  <!ENTITY selfURL "&gitURL;/raw/&branch;/&name;.plg">
- <!ENTITY md5 "a1d84bd3b84c0e32e5fb0c9fac55bbc0">
+ <!ENTITY md5 "394459997c23e8a842ce8b9f0e089438">
  <!ENTITY launch "Settings/LogsviewerSettings">
 ]>
 
@@ -20,6 +20,83 @@ Real-time system, Docker and VM log viewer with dashboard widget and dedicated T
 <CHANGES><![CDATA[
 
 # Logs Viewer
+
+## 2026.12.28
+
+### New Features
+
+- The plugin is available in Greek, German, French, Italian, Spanish, Portuguese (Portugal and Brazil), Russian, Swedish and Chinese (simplified and traditional). The widget, the Tools page and the settings follow the language chosen in Unraid, and stay in English for any other. Notifications, the names of the logs, exports and backups are in English as before.
+- The settings page has a Forum Thread link at the bottom, after Guide. It opens the plugin's thread on the Unraid forum. The Credits window has links to the guide and to the thread too.
+
+### Fixed
+
+- An alert rule missed the first lines of a log that was empty, or did not exist yet, the last time the scanner looked. After every boot that was the first error in a log that stays empty until something goes wrong, such as the PHP log, and the first run of a User Script. Those lines are read now.
+- An alert rule also missed the start of a log that a program writes again from the top with as much text as before or more, and of a log on a disk that is deleted and created again. The scanner now notices that it is a new log and reads it from its first line.
+- A custom log in a share with Exclusive access never appeared, unless the pool of the share is called `cache`. It could not be ticked, raised no alerts and was missing from backups. It now works like any other custom log.
+- When the path of a custom log was changed in the settings, its alert rules read the other log from its first line, so lines that were already old raised alerts. A changed path now starts at the end of the log, like a log that is new to the scanner.
+- A line that reached a log in two parts, the second a moment after the first, could be read as two halves and slip past its rule. The scanner now waits for the line to end. A last line that never gets its line end is read one scan later.
+- After a mute ended, or after every rule had been switched off for a while, the first scan could raise an alert for something that had happened in the meantime. What a log gets while no rule is active is no longer reported afterwards.
+- When alerts were switched off in the settings and switched on again later, the first scan raised alerts for what the logs had received in the meantime. Switching alerts on now marks every log, and every container, as read up to that moment, so alerts start with what is written from then on. That includes a line written right after the switch and before the first scan, which used to be skipped the first time alerts were switched on after a boot.
+- On a night when the backup could not be written, the backups older than the retention were deleted all the same. They are now left alone until a backup is written again.
+- A log that could not be copied whole into the backup, because the disk was full for example, was saved cut short and nothing said so. It is now left out, the other logs are saved as usual, and a line in the syslog names it.
+- When a backup ran a second time on the same day and failed, that day's file had already lost the logs of the sources you had unticked in between. The file is now replaced only when the new one is complete.
+- If another program had saved a zip under the day's name in the backup folder, the backup put its logs into that file. It now leaves the file alone, and a line in the syslog says that the backup was not written.
+- Zips of other programs, and damaged ones, showed as backups in the calendar, and with a frequency of 2 to 4 days they could put off or bring forward the next backup. The calendar, the download and the frequency now go by the plugin's own backups only.
+- The backup calendar could stay empty, or show the backups of another folder, when the name of the backup folder had a `[`, `*` or `?` in it.
+- With the backup folder in a share that has Exclusive access, Download in the backup calendar answered "Backup not found" for every backup.
+- With a frequency of 2, 3 or 4 days, one backup came a day late every spring, when the clocks go forward.
+- The backups of 1 and 2 March could be deleted up to three days before their time.
+- Scan now could answer "No new alerts" when the scan had not run, because another scan was in progress at that moment or because the scanner had stopped on an error. It now says that a scan is already running, or that the scan failed.
+- When an alert could not be handed to Unraid as a notification, nothing said so. The alert stays in the history as before, and a line now goes to the syslog.
+- On the dashboard widget, the line count of a large log that is not being written to could stay on the number of loaded lines and never show the real total.
+- When a source was unticked in the settings while the Dashboard was open elsewhere, the widget kept showing its last log, with the time of the last update still moving. It now says that no data was returned for that source.
+- When a refresh of the dashboard widget failed, the last log stayed on screen and nothing said that it was old. The bottom line now says that the refresh failed, why, and what time the log is from, until a refresh works again.
+- On the dashboard widget, a log picked from the menus opened at its oldest lines, even with Autoscroll on, and went to the newest one only with the next refresh. It opens at its newest line now. With Pause on hover on, it also kept saying "Loading…", or showed the log as it was the time before, until the pointer left it.
+- On a phone, the bottom line of the dashboard widget fell apart when new lines came in. On Gray and Azure the name of the selected source could stand in a column of single letters, and after a login the widget was wider than the screen. The counters take a second row now when they do not fit.
+- On wider screens the same line could push the columns of the Dashboard out of shape. With a long source name, or when new lines came in, the widget's column grew and the others shrank, often only until the next refresh. The columns stay equal now. A name that does not fit ends in dots and shows whole in its tooltip, and where there is little room the counters take a second row.
+- With Search in log on, the search box of the dashboard widget took a row of its own above the icons on a phone or a small tablet. They share one row now. On a phone the icons were also uneven, and now have the size they have everywhere else.
+- After Apply, the settings page could come back on another tab than the one you were on. It happened when the page had been opened from the gear of the widget, or from a link to a tab, and Apply was pressed without a click on a tab first.
+- On the Gray and Azure themes the dropdowns in the settings had another size and arrow, their text was hard to read on Gray, and the MITRE picker was a third as wide as the field under it. They look the same on all four themes now.
+- Many texts in the settings were hard to read, most of all on the White and Azure themes: the descriptions next to the fields, the small labels, the tabs that are not open, orange letters, the severity in the alert history, the day picked in the backup calendar, the examples in empty fields and the messages about a list that did not load. On Gray and Azure so were the titles, paths and sizes in the lists of sources. They stand out on all four themes now, and the orange and red buttons of the windows are darker.
+- So were many texts of the dashboard widget and of the Tools page: the counters, the names of the log types, titles, sizes and notes, the level words in the log of the widget, and on the Tools page the lines with an error, the names in front of the lines in Merge and, on White and Azure, the lines with a warning or something critical. They stand out on all four themes now, and in the widget a counter at 0 is grey.
+- On White and Azure, Log background color showed a dark color when none had been chosen, while the widget was white. It shows white there now.
+- On White and Azure, the menu that opens with a right-click on a line of the Tools page was dark. It has the colors of the theme now.
+- On White and Azure, the bottom bar of the Tools page and the bars of Merge and of the text filter were much darker than the bar at the top. They all match now.
+- On Gray and Azure, the magnifier in the two search fields of the Tools page stood on the first letters, and the search field of the widget was taller than on the other themes.
+- In the search field at the bottom of the Tools page, the × stood on top of a long text, and a click on the last part of the field cleared the search instead of placing the cursor. The × is at the right end of the field now.
+- On the Tools page, the × that closes the text filter and the one that clears Merge were three times as wide as they should be, and their bars taller. On a phone they left little room for the text of the filter.
+- On a narrow phone, the buttons above the log on the Tools page stood one under the other, in five rows. They share two rows now, with Live and Merge below.
+- On the Tools page, the messages that ask for a source stood at the left, under an icon in the center. They are centered with it now.
+- On a phone, the bar of Merge on the Tools page cut the note that asks for sources, and left little room for their names. The note wraps now, and the names have rows of their own. With no source picked, the × that lets them all go is no longer there, on any screen.
+- With a light Log background color on Black or Gray, or a dark one on White or Azure, the log of the widget could not be read, and on Black and Gray neither could the line at its bottom. The letters now follow the color you pick, dark on a light one and light on a dark one, and Preview in the settings shows them the same way. On a color in between, where no colored word can be read, the level words are black or white as well.
+- The row of a muted alert was faded with everything in it, so Unmute was hard to read and its menu was see-through. The row is grey now, and the button and its menu are as clear as on the other rows.
+- The alert history called some logs by their internal name, such as `nginx-error` or `script:nightly-rsync`. It uses the names of the source lists now.
+- Scan now faded while a scan was running, so "Scanning..." and the result were hard to read. The button keeps its colors now.
+- The note under Tags in an alert rule sent you to a field below it. The field is above it, and the note no longer says otherwise.
+- On a phone, the two notes above the custom log paths were cut off on the right.
+- On a phone, the Download button of the backup calendar had its text at the left end. It is in the middle now.
+- The button that removes a custom log path was only 13 pixels wide, and 11 on a phone. It now has the size of a button.
+- The button that removes an alert rule was small as well and now matches it. On a phone, the Cooldown label lines up with the other labels.
+- On a phone, one source with a long name pushed the other sources of an alert rule past the edge of the card too, where their names, and at times their boxes, were cut off. A long name wraps now.
+- An alert rule with a regex that is not valid could still be saved when the check before Apply got no answer. The rule looked active and never matched anything. The check is now part of the save.
+- Removing a rule that was muted permanently left its mute behind for good. A mute now goes with its rule, and those left over from before go the next time the rules are saved. Muting an old alert whose rule is gone now says so.
+- A value of another form in a settings file or a rules file edited by hand, such as a list in the place of a text, could keep the settings page from opening and stop the alert scanner. The plugin now falls back to the default for that value.
+- With a flash drive that is full or read-only, Apply reloaded the page with the old values and said nothing. It now says that nothing was saved and leaves your changes on the page, and the settings are written all together or not at all. A mute that cannot be saved says so too.
+- When Unraid did not take the new times of the backups and alerts, only the syslog knew. Apply now says so.
+- Changes were lost when Apply was pressed after the login had expired. They stay on the page now, with a message that the save was not confirmed.
+- A ticked container, VM or user script that was missing when the settings page opened, such as a container in the middle of an update, lost its tick at the next Apply. It now stays at the end of its list as "not found", ticked, until you untick it. A missing source of an alert rule stays in the rule the same way.
+- In Merge on the Tools page the lines came in the wrong order when the browser was in another time zone than the server, and container lines from before the last change of the clocks were an hour off. All times are now read as the server's.
+- A log saved from Merge did not say where each line came from. Each line now carries its source: in front of it in a `.log` file, as a field of its own in JSON and CSV.
+- Copy line in Merge ran the name of the source into the line, as in `SyslogDec 23 17:44:47`. It now copies `[Syslog] Dec 23 17:44:47`, the way a saved `.log` has it.
+- In Merge every line of the PHP log went to the top, because its time could not be read. The lines are now in their place.
+- In Settings > Tool Page, the Export format list did not show which choice is the default. It now reads "Plain text (.log) - Default".
+- On the Tools page, the refresh indicator at the bottom right broke into two or three lines when the window was narrow. It now stays on one line, and the search field next to it gives way.
+- The sizes in the sidebar of the Tools page changed when they should not: a container showed another one once it was opened, and the open log lost its own in Merge.
+- A log whose last line is longer than a megabyte showed as empty. The end of that line is shown now. A log with Windows line ends could show an empty line that is not in it.
+- A container that writes very long lines could take up a lot of memory while its log was open. No more than its last 4 MB is read now.
+- The alert scanner read every log, including those no rule looks at. It skips those now.
+- Notifications called the Nginx Errors log just Nginx. They use its full name now.
+- Installing the plugin handed four system folders (`/usr`, `/usr/local`, `/usr/local/emhttp` and `/usr/local/emhttp/plugins`) to a user that does not exist on the server. They belong to root again after this update.
 
 ## 2026.11.22
 

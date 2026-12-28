@@ -1,7 +1,7 @@
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -77,20 +77,6 @@ if (!function_exists('lv_alert_clear_history')) {
     }
 }
 
-if (!function_exists('lv_alert_is_allowed_path')) {
-    function lv_alert_is_allowed_path(string $path): bool {
-        $allowedPrefixes = ['/var/log/', '/mnt/user/', '/mnt/cache/'];
-        if ($path === '' || $path[0] !== '/') return false;
-        if (strpos($path, '..') !== false) return false;
-        $real = @realpath($path);
-        $check = ($real !== false) ? $real : $path;
-        foreach ($allowedPrefixes as $prefix) {
-            if (strpos($check, $prefix) === 0) return true;
-        }
-        return false;
-    }
-}
-
 if (!function_exists('lv_alert_custom_key')) {
     function lv_alert_custom_key(string $label): string {
         $slug = strtolower(trim($label));
@@ -102,17 +88,19 @@ if (!function_exists('lv_alert_custom_key')) {
 }
 
 if (!function_exists('lv_alert_load_custom_logs')) {
-    function lv_alert_load_custom_logs(string $customPathsFile, array $systemLogs): array {
+    function lv_alert_load_custom_logs(string $customPathsFile, array $systemLogs, array &$typedPaths = []): array {
         $custom = lv_alert_load_json($customPathsFile, []);
         if (!is_array($custom) || empty($custom)) return $systemLogs;
         foreach ($custom as $entry) {
             if (!is_array($entry)) continue;
             $label = (string)($entry['label'] ?? '');
-            $path  = lv_expand_date_path((string)($entry['path'] ?? ''));
-            if ($label === '' || $path === '' || !lv_alert_is_allowed_path($path)) continue;
+            $typed = (string)($entry['path'] ?? '');
+            $path  = lv_expand_date_path($typed);
+            if ($label === '' || !lv_log_path_allowed($path)) continue;
             $key = lv_alert_custom_key($label);
             if (isset($systemLogs[$key])) continue;
             $systemLogs[$key] = $path;
+            $typedPaths[$key] = $typed;
         }
         return $systemLogs;
     }
@@ -151,6 +139,36 @@ if (!function_exists('lv_alert_load_active_mutes')) {
     }
 }
 
+if (!function_exists('lv_alert_clean_rules')) {
+    function lv_alert_clean_rules(array $rules): array {
+        $text  = fn($v): string => is_scalar($v) ? (string)$v : '';
+        $list  = fn($v): array => array_values(array_filter(array_map($text, (array)$v), 'strlen'));
+        $clean = [];
+        foreach ($rules as $rule) {
+            if (!is_array($rule)) continue;
+            $severity = $rule['severity'] ?? '';
+            $clean[]  = [
+                'id'       => $text($rule['id'] ?? ''),
+                'name'     => $text($rule['name'] ?? 'Unnamed'),
+                'pattern'  => $text($rule['pattern'] ?? ''),
+                'is_regex' => !empty($rule['is_regex']),
+                'severity' => in_array($severity, ['info', 'warning', 'critical'], true) ? $severity : 'info',
+                'sources'  => $list($rule['sources'] ?? []),
+                'cooldown' => $text($rule['cooldown'] ?? '0'),
+                'enabled'  => !empty($rule['enabled']),
+                'tags'     => $list($rule['tags'] ?? []),
+            ];
+        }
+        return $clean;
+    }
+}
+
+if (!function_exists('lv_alert_load_rules')) {
+    function lv_alert_load_rules(string $file): array {
+        return lv_alert_clean_rules(lv_alert_load_json($file));
+    }
+}
+
 if (!function_exists('lv_alert_regex')) {
     function lv_alert_regex(string $pattern): ?string {
         if (strlen($pattern) > 500 || strpos($pattern, "\x01") !== false) return null;
@@ -171,6 +189,21 @@ if (!function_exists('lv_alert_safe_regex')) {
     }
 }
 
+if (!function_exists('lv_alert_tail')) {
+    function lv_alert_tail($fh, int $offset): string {
+        $length = min($offset, 64);
+        if ($length < 1 || @fseek($fh, $offset - $length) !== 0) return '';
+        $bytes = @fread($fh, $length);
+        return is_string($bytes) && $bytes !== '' ? md5($bytes) : '';
+    }
+}
+
+if (!function_exists('lv_alert_storage_up')) {
+    function lv_alert_storage_up(string $path): bool {
+        return strpos($path, '/mnt/') !== 0 || is_dir(dirname($path));
+    }
+}
+
 if (!function_exists('lv_alert_send_notify')) {
     function lv_alert_send_notify(string $severity, string $ruleName, string $source, string $matchedLine, int $sent): void {
         [$ruleName, $matchedLine] = str_replace("\0", '', [$ruleName, $matchedLine]);
@@ -185,16 +218,12 @@ if (!function_exists('lv_alert_send_notify')) {
             'warning'  => 'Warning detected:',
             default    => 'Info:',
         };
-        $sourceNames = [
-            'syslog' => 'Syslog', 'syslog-previous' => 'Syslog Previous', 'dmesg' => 'Dmesg',
-            'graphql-api.log' => 'GraphQL API', 'nginx-error' => 'Nginx', 'phplog' => 'PHP Log', 'libvirt' => 'Libvirt',
-        ];
         if (strpos($source, 'script:') === 0) {
             $displaySource = 'User Script: ' . substr($source, 7);
         } elseif (strpos($source, 'custom:') === 0) {
             $displaySource = 'Custom: ' . ucwords(str_replace(['custom:', '-'], ['', ' '], $source));
         } else {
-            $displaySource = $sourceNames[$source] ?? ucfirst($source);
+            $displaySource = LV_SYSTEM_LOGS[$source][0] ?? ucfirst($source);
         }
         $cleanLine = $matchedLine;
         $cleanLine = preg_replace('/^[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+\S+\s+/', '', $cleanLine);
@@ -204,12 +233,13 @@ if (!function_exists('lv_alert_send_notify')) {
         $subject = escapeshellarg("{$prefix} {$ruleName} | {$displaySource}");
         $detail  = escapeshellarg(substr(trim($cleanLine), 0, 200));
         $event   = escapeshellarg('Logs Viewer Alert' . ($sent > 0 ? ' (' . ($sent + 1) . ')' : ''));
-        @shell_exec("{$notifyCmd} -i " . escapeshellarg($nsev) . " -e {$event} -s {$subject} -d {$detail}");
+        @exec("{$notifyCmd} -i " . escapeshellarg($nsev) . " -e {$event} -s {$subject} -d {$detail}", $out, $rc);
+        if ($rc !== 0) lv_syslog("alert notification not sent, notify exited {$rc}");
     }
 }
 
 if (!function_exists('lv_run_alerts_scan')) {
-    function lv_run_alerts_scan(): int {
+    function lv_run_alerts_scan(bool $markOnly = false): int {
         $rulesFile       = '/boot/config/plugins/logsviewer/alerts-rules.json';
         $mutesFile       = '/boot/config/plugins/logsviewer/alert-mutes.json';
         $customPathsFile = '/boot/config/plugins/logsviewer/custom-paths.json';
@@ -219,15 +249,6 @@ if (!function_exists('lv_run_alerts_scan')) {
         $maxHistory      = 500;
         $maxChunks       = 16;
 
-        $systemLogs = [
-            'syslog'          => '/var/log/syslog',
-            'dmesg'           => '/var/log/dmesg',
-            'graphql-api.log' => '/var/log/graphql-api.log',
-            'nginx-error'     => '/var/log/nginx/error.log',
-            'phplog'          => '/var/log/phplog',
-            'libvirt'         => '/var/log/libvirt/libvirtd.log',
-        ];
-
         if (lv_cache_dir() === null) return 0;
 
         $legacyOffsets = '/boot/config/plugins/logsviewer/alert-offsets.json';
@@ -236,15 +257,15 @@ if (!function_exists('lv_run_alerts_scan')) {
             @unlink($legacyOffsets);
         }
 
-        $systemLogs = lv_alert_load_custom_logs($customPathsFile, $systemLogs);
+        $typedPaths = [];
+        $systemLogs = array_map(fn($log) => $log[1], array_diff_key(LV_SYSTEM_LOGS, ['syslog-previous' => 1]));
+        $systemLogs = lv_alert_load_custom_logs($customPathsFile, $systemLogs, $typedPaths);
         $systemLogs = lv_alert_load_user_scripts($systemLogs);
 
-        $rules     = lv_alert_load_json($rulesFile, []);
-        $offsets   = lv_alert_load_json($offsetsFile, []);
+        $rules     = $markOnly ? [] : lv_alert_load_rules($rulesFile);
+        $offsets   = $markOnly ? [] : lv_alert_load_json($offsetsFile, []);
         $cooldowns = lv_alert_load_json($cooldownFile, []);
         $mutes     = lv_alert_load_active_mutes($mutesFile);
-
-        if (empty($rules)) return 0;
 
         $now       = time();
         $timestamp = date('Y-m-d H:i:s');
@@ -252,11 +273,8 @@ if (!function_exists('lv_run_alerts_scan')) {
         $newAlerts = [];
 
         $activeRules = array_filter($rules, function($r) use ($mutes) {
-            if (empty($r['enabled'])) return false;
-            $rid = (string)($r['id'] ?? '');
-            return $rid === '' || !isset($mutes[$rid]);
+            return $r['enabled'] && ($r['id'] === '' || !isset($mutes[$r['id']]));
         });
-        if (empty($activeRules)) return 0;
 
         $stored = 0;
         $store = function () use (&$offsets, &$cooldowns, &$newAlerts, &$stored, $offsetsFile, $cooldownFile, $maxHistory): void {
@@ -269,64 +287,69 @@ if (!function_exists('lv_run_alerts_scan')) {
         };
 
         foreach ($systemLogs as $srcKey => $logPath) {
-            if (!is_file($logPath) || !is_readable($logPath)) continue;
-            $fileSize = (int)@filesize($logPath);
-            if ($fileSize === 0) continue;
+            $typed  = $typedPaths[$srcKey] ?? $logPath;
+            $cursor = $offsets[$srcKey] ?? null;
+            if (is_array($cursor) && isset($cursor['path']) && $cursor['path'] !== $typed) $cursor = null;
+            if (!is_file($logPath)) {
+                if ($cursor === null && lv_alert_storage_up($logPath)) $offsets[$srcKey] = ['inode' => 0, 'offset' => 0, 'path' => $typed];
+                continue;
+            }
+            if (!is_readable($logPath)) continue;
+            $fileSize     = (int)@filesize($logPath);
+            $fileTime     = (int)@filemtime($logPath);
             $currentInode = (int)@fileinode($logPath);
 
-            $cursor = $offsets[$srcKey] ?? null;
+            $savedInode  = $currentInode;
+            $savedOffset = $fileSize;
+            $savedSize   = -1;
+            $savedTime   = -1;
+            $savedTail   = '';
             if (is_int($cursor) || (is_string($cursor) && is_numeric($cursor))) {
-                $savedInode  = $currentInode;
                 $savedOffset = (int)$cursor;
             } elseif (is_array($cursor)) {
                 $savedInode  = (int)($cursor['inode']  ?? 0);
                 $savedOffset = (int)($cursor['offset'] ?? 0);
-            } else {
-                $savedInode  = $currentInode;
-                $savedOffset = $fileSize;
+                $savedSize   = (int)($cursor['size']   ?? -1);
+                $savedTime   = (int)($cursor['mtime']  ?? -1);
+                $savedTail   = is_string($cursor['tail'] ?? null) ? $cursor['tail'] : '';
             }
 
-            if ($savedInode !== 0 && $savedInode !== $currentInode) {
-                $savedOffset = 0;
-            }
-            if ($savedOffset > $fileSize) $savedOffset = 0;
-            if ($savedOffset >= $fileSize) {
-                $offsets[$srcKey] = ['inode' => $currentInode, 'offset' => $savedOffset];
-                continue;
-            }
+            $replaced = $savedInode !== 0 && $savedInode !== $currentInode;
+            if ($replaced || $savedOffset > $fileSize) $savedOffset = 0;
+            $idle = !$replaced && $savedSize === $fileSize && $savedTime === $fileTime;
+            if ($idle && $savedOffset >= $fileSize) continue;
 
-            $fh = @fopen($logPath, 'rb');
-            if (!$fh) continue;
+            $fh = $fileSize > 0 ? @fopen($logPath, 'rb') : null;
+            if ($fh === false) continue;
+            if ($fh && !$idle && $savedOffset > 0 && $savedTail !== '') {
+                $tail = lv_alert_tail($fh, $savedOffset);
+                if ($tail !== '' && $tail !== $savedTail) $savedOffset = 0;
+            }
+            $srcRules = array_filter($activeRules, fn($r) => $r['pattern'] !== '' && in_array($srcKey, $r['sources'], true));
+            if (!$srcRules) $savedOffset = $fileSize;
+            $startOffset = $savedOffset;
             $fired = [];
 
             for ($chunk = 0; $chunk < $maxChunks && $savedOffset < $fileSize; $chunk++) {
                 @fseek($fh, $savedOffset);
                 $newContent = @fread($fh, min($fileSize - $savedOffset, 1048576));
                 if ($newContent === false || $newContent === '') break;
-                if ($savedOffset + strlen($newContent) < $fileSize) {
-                    $cut = strrpos($newContent, "\n");
-                    if ($cut !== false) $newContent = substr($newContent, 0, $cut + 1);
+                $cut = strrpos($newContent, "\n");
+                if ($cut !== false) {
+                    $newContent = substr($newContent, 0, $cut + 1);
+                } elseif (strlen($newContent) < 1048576 && !($idle && $savedOffset === $startOffset)) {
+                    break;
                 }
 
                 $savedOffset += strlen($newContent);
                 if (trim($newContent) === '') continue;
                 $newLines = explode("\n", $newContent);
 
-                foreach ($activeRules as $ruleKey => $rule) {
+                foreach ($srcRules as $ruleKey => $rule) {
                     if (isset($fired[$ruleKey])) continue;
-                    $sources = $rule['sources'] ?? [];
-                    if (!in_array($srcKey, $sources, true)) continue;
-
-                    $pattern  = $rule['pattern'] ?? '';
-                    if ($pattern === '') continue;
-
-                    $ruleId   = $rule['id'] ?? '';
-                    $ruleName = $rule['name'] ?? 'Unnamed';
-                    $severity = $rule['severity'] ?? 'info';
-                    $cooldown = (int)($rule['cooldown'] ?? 0);
-                    $isRegex  = !empty($rule['is_regex']);
-                    $tags     = is_array($rule['tags'] ?? null) ? array_values($rule['tags']) : [];
-                    $cdKey    = $ruleId . '_' . $srcKey;
+                    $pattern  = $rule['pattern'];
+                    $cooldown = (int)$rule['cooldown'];
+                    $cdKey    = $rule['id'] . '_' . $srcKey;
 
                     if ($cooldown > 0 && isset($cooldowns[$cdKey])) {
                         if (($now - (int)$cooldowns[$cdKey]) < $cooldown) continue;
@@ -336,7 +359,7 @@ if (!function_exists('lv_run_alerts_scan')) {
                     foreach ($newLines as $line) {
                         $line = trim($line);
                         if ($line === '') continue;
-                        if ($isRegex) {
+                        if ($rule['is_regex']) {
                             if (lv_alert_safe_regex($pattern, $line)) { $matched = $line; break; }
                         } else {
                             if (stripos($line, $pattern) !== false) { $matched = $line; break; }
@@ -346,30 +369,32 @@ if (!function_exists('lv_run_alerts_scan')) {
                     if ($matched === null) continue;
 
                     $fired[$ruleKey] = true;
-                    lv_alert_send_notify($severity, $ruleName, $srcKey, $matched, count($newAlerts));
+                    lv_alert_send_notify($rule['severity'], $rule['name'], $srcKey, $matched, count($newAlerts));
                     $cooldowns[$cdKey] = $now;
                     $newAlerts[] = [
                         'timestamp'    => $timestamp,
-                        'rule'         => $ruleName,
-                        'rule_id'      => $ruleId,
-                        'severity'     => $severity,
+                        'rule'         => $rule['name'],
+                        'rule_id'      => $rule['id'],
+                        'severity'     => $rule['severity'],
                         'source'       => $srcKey,
                         'matched_line' => mb_strcut($matched, 0, 200, 'UTF-8'),
-                        'tags'         => $tags,
+                        'tags'         => $rule['tags'],
                     ];
                 }
             }
-            @fclose($fh);
-            $offsets[$srcKey] = ['inode' => $currentInode, 'offset' => $savedOffset];
+            $offsets[$srcKey] = ['inode' => $currentInode, 'offset' => $savedOffset, 'size' => $fileSize, 'mtime' => $fileTime, 'tail' => $fh ? lv_alert_tail($fh, $savedOffset) : '', 'path' => $typed];
+            if ($fh) @fclose($fh);
         }
+
+        $dockerRules = array_filter($activeRules, function($r) {
+            return in_array('docker', $r['sources'], true);
+        });
+        if (!$dockerRules) $offsets['docker'] = $now - 1;
 
         $store();
 
-        $dockerRules = array_filter($activeRules, function($r) {
-            return in_array('docker', $r['sources'] ?? [], true);
-        });
-
         if ($dockerRules) {
+            $floor  = (int)($offsets['docker'] ?? 0);
             $docker = lv_bin('docker');
             @exec(lv_cmd('sh', '-c ' . escapeshellarg($docker . ' inspect --format="{{.Name}}|{{.State.Status}}|{{.State.FinishedAt}}" $(' . $docker . ' ps -aq)') . ' 2>/dev/null'), $rows);
 
@@ -382,10 +407,10 @@ if (!function_exists('lv_run_alerts_scan')) {
 
                 $live  = in_array($state, ['running', 'paused', 'restarting'], true);
                 $place = isset($offsets['docker:' . $container]) ? (int)$offsets['docker:' . $container] : null;
-                if (!$live && (int)strtotime($finished) < ($place ?? $now - $interval * 60)) continue;
+                if (!$live && (int)strtotime($finished) < max($place ?? $now - $interval * 60, $floor)) continue;
 
                 $until = time() - ($live ? 1 : 0);
-                $since = max($place ?? $until - $interval * 60, $until - 2 * $interval * 60);
+                $since = max($place ?? $until - $interval * 60, $until - 2 * $interval * 60, $floor);
                 $out = @popen(lv_cmd('docker', 'logs --since ' . escapeshellarg(gmdate('Y-m-d\TH:i:s\Z', $since)) . ' --until ' . escapeshellarg(gmdate('Y-m-d\TH:i:s\Z', $until)) . ' ' . escapeshellarg($container) . ' 2>&1', 30), 'r');
                 if (!$out) continue;
                 $hits = [];
@@ -393,9 +418,9 @@ if (!function_exists('lv_run_alerts_scan')) {
                     $line = trim($line);
                     if ($line === '') continue;
                     foreach ($dockerRules as $ruleKey => $rule) {
-                        $pattern = $rule['pattern'] ?? '';
+                        $pattern = $rule['pattern'];
                         if ($pattern === '' || isset($hits[$ruleKey])) continue;
-                        if (!empty($rule['is_regex'])) {
+                        if ($rule['is_regex']) {
                             if (lv_alert_safe_regex($pattern, $line)) $hits[$ruleKey] = $line;
                         } else {
                             if (stripos($line, $pattern) !== false) $hits[$ruleKey] = $line;
@@ -408,12 +433,8 @@ if (!function_exists('lv_run_alerts_scan')) {
                 foreach ($dockerRules as $ruleKey => $rule) {
                     if (!isset($hits[$ruleKey])) continue;
 
-                    $ruleId   = $rule['id'] ?? '';
-                    $ruleName = $rule['name'] ?? 'Unnamed';
-                    $severity = $rule['severity'] ?? 'info';
-                    $cooldown = (int)($rule['cooldown'] ?? 0);
-                    $tags     = is_array($rule['tags'] ?? null) ? array_values($rule['tags']) : [];
-                    $cdKey    = $ruleId . '_docker_' . $container;
+                    $cooldown = (int)$rule['cooldown'];
+                    $cdKey    = $rule['id'] . '_docker_' . $container;
 
                     if ($cooldown > 0 && isset($cooldowns[$cdKey])) {
                         if (($now - (int)$cooldowns[$cdKey]) < $cooldown) continue;
@@ -421,16 +442,16 @@ if (!function_exists('lv_run_alerts_scan')) {
 
                     $matched  = $hits[$ruleKey];
                     $srcLabel = 'Docker: ' . $container;
-                    lv_alert_send_notify($severity, $ruleName, $srcLabel, $matched, count($newAlerts));
+                    lv_alert_send_notify($rule['severity'], $rule['name'], $srcLabel, $matched, count($newAlerts));
                     $cooldowns[$cdKey] = $now;
                     $newAlerts[] = [
                         'timestamp'    => $timestamp,
-                        'rule'         => $ruleName,
-                        'rule_id'      => $ruleId,
-                        'severity'     => $severity,
+                        'rule'         => $rule['name'],
+                        'rule_id'      => $rule['id'],
+                        'severity'     => $rule['severity'],
                         'source'       => 'docker:' . $container,
                         'matched_line' => mb_strcut($matched, 0, 200, 'UTF-8'),
-                        'tags'         => $tags,
+                        'tags'         => $rule['tags'],
                     ];
                 }
                 $store();
@@ -447,11 +468,15 @@ if (PHP_SAPI === 'cli' && !defined('LV_SCAN_LIBRARY_ONLY')) {
         exit(0);
     }
     $lockFh = lv_cache_dir() === null ? false : @fopen('/tmp/logsviewer_cache/alerts-scan.lock', 'c');
-    if ($lockFh === false || !@flock($lockFh, LOCK_EX | LOCK_NB)) {
+    if ($lockFh === false) {
         echo '0';
         exit(0);
     }
-    $count = lv_run_alerts_scan();
+    if (!@flock($lockFh, LOCK_EX | LOCK_NB)) {
+        echo 'busy';
+        exit(0);
+    }
+    $count = lv_run_alerts_scan(($argv[1] ?? '') === 'mark');
     @flock($lockFh, LOCK_UN);
     @fclose($lockFh);
     echo (string)$count;

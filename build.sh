@@ -1,6 +1,6 @@
 #!/bin/bash
 PLUGIN_NAME="logsviewer"
-# Copyright (C) 2026 Lazaros Chalkidis - License: GPLv3
+# Copyright (C) 2026-27 Lazaros Chalkidis - License: GPLv3
 AUTHOR="Lazaros Chalkidis"
 GIT_URL="https://github.com/Lazaros-Chalkidis/unraid-logsviewer"
 PACKAGE_DIR_FINAL="packages"
@@ -37,6 +37,13 @@ CHANGELOG_MD_FILE="CHANGELOG.md"
 if [[ -f "${CHANGELOG_MD_FILE}" ]]; then
   CHANGES_BLOCK="$(cat "${CHANGELOG_MD_FILE}")"
 
+  CHANGELOG_TITLE=$(grep -m1 '^# ' "${CHANGELOG_MD_FILE}" | sed 's/^#[[:space:]]*//; s/[[:space:]]*$//')
+  if [[ "${CHANGELOG_TITLE}" != "Logs Viewer" ]]; then
+    echo "Error: CHANGELOG.md is not the changelog of Logs Viewer, its title is '${CHANGELOG_TITLE}'."
+    echo "       Put the right one in place and build again."
+    exit 1
+  fi
+
   TOP_ENTRY=$(grep -m1 '^## ' "${CHANGELOG_MD_FILE}" | sed 's/^##[[:space:]]*//')
   if [[ "${TOP_ENTRY}" != "${VERSION}" ]]; then
     if [[ "$BRANCH" == "main" ]]; then
@@ -61,14 +68,12 @@ mkdir -p ${PACKAGE_DIR_FINAL}
 
 PLUGIN_DEST_PATH="${PACKAGE_DIR_TEMP}/usr/local/emhttp/plugins/${PLUGIN_NAME}"
 mkdir -p "${PLUGIN_DEST_PATH}"
-cp -R source/* "${PLUGIN_DEST_PATH}/"
+if ! cp -R source/* "${PLUGIN_DEST_PATH}/"; then
+    echo "Error: Copying source/ failed!"
+    exit 1
+fi
 
 echo "${VERSION}" > "${PLUGIN_DEST_PATH}/VERSION"
-
-cat > "${PLUGIN_DEST_PATH}/branch.meta" << METAEOF
-BRANCH="${BRANCH}"
-IS_MAIN_BRANCH=$([[ "$BRANCH" == "main" ]] && echo "1" || echo "0")
-METAEOF
 
 find "${PLUGIN_DEST_PATH}" -type d -exec chmod 755 {} \;
 find "${PLUGIN_DEST_PATH}" -type f -exec chmod 644 {} \;
@@ -78,9 +83,13 @@ FILENAME="${PLUGIN_NAME}-${VERSION}"
 PACKAGE_PATH="${PACKAGE_DIR_FINAL}/${FILENAME}.txz"
 
 echo "Creating package: ${FILENAME}.txz"
-tar -C ${PACKAGE_DIR_TEMP} -cJf "${PACKAGE_PATH}" usr
-
-if [ ! -f "${PACKAGE_PATH}" ]; then
+if tar --version 2>/dev/null | grep -q GNU; then
+    TAR_OWNER=(--owner=0 --group=0 --numeric-owner)
+else
+    TAR_OWNER=(--uid 0 --gid 0 --numeric-owner)
+fi
+if ! tar "${TAR_OWNER[@]}" -C ${PACKAGE_DIR_TEMP} -cJf "${PACKAGE_PATH}" usr; then
+    rm -f "${PACKAGE_PATH}"
     echo "Error: Package creation failed!"
     exit 1
 fi

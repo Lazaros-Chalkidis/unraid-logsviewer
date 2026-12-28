@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================================
 # LOGS VIEWER
-# Copyright (C) 2026 Lazaros Chalkidis
+# Copyright (C) 2026-27 Lazaros Chalkidis
 # License: GPLv3
 # =========================================================================
 
@@ -12,9 +12,25 @@ get_cfg() { grep "^$1=" "$CFG" 2>/dev/null | cut -d'"' -f2; }
 
 own_backup() {
     local names
+    [ -f "$1" ] || return 1
     names=$(unzip -Z1 "$1" 2>/dev/null) || return 1
     LC_ALL=C grep -qE '^(system|custom|scripts|docker|vms)/[^/]+\.log$' <<< "$names" &&
         ! LC_ALL=C grep -qvE '^(system|custom|scripts|docker|vms)/([^/]+\.log)?$' <<< "$names"
+}
+
+fail() {
+    logger -t logsviewer "backup not written: $1"
+    exit 1
+}
+
+copy_log() {
+    [ -f "$1" ] || return
+    if cp "$1" "$2" 2>/dev/null; then
+        HAS_FILES=1
+    else
+        rm -f "$2"
+        NOT_COPIED="${NOT_COPIED:+$NOT_COPIED, }${2#"$TMPDIR"/}"
+    fi
 }
 
 ENABLED=$(get_cfg BACKUP_ENABLED)
@@ -23,8 +39,7 @@ ENABLED=$(get_cfg BACKUP_ENABLED)
 CACHE=/tmp/logsviewer_cache
 mkdir -m 700 "$CACHE" 2>/dev/null
 if [ "$(LC_ALL=C stat -c '%F %a %u' "$CACHE" 2>/dev/null)" != "directory 700 0" ]; then
-    logger -t logsviewer "backup not written: logsviewer_cache in /tmp is not a folder of root with mode 700"
-    exit 1
+    fail "logsviewer_cache in /tmp is not a folder of root with mode 700"
 fi
 exec 9>"$CACHE/backup.lock"
 flock -n 9 || exit 0
@@ -38,8 +53,7 @@ RETENTION=$(get_cfg BACKUP_RETENTION)
 case "$RETENTION" in ''|*[!0-9]*) RETENTION=3 ;; esac
 
 INTERVAL=$(get_cfg BACKUP_INTERVAL_DAYS)
-case "$INTERVAL" in ''|*[!0-9]*) INTERVAL=1 ;; esac
-[ "$INTERVAL" -lt 1 ] && INTERVAL=1
+case "$INTERVAL" in [1-9]|[1-9][0-9]) ;; *) INTERVAL=1 ;; esac
 
 BACKUP_DIR="$STORAGE"
 mountpoint -q /mnt/user || exit 0
@@ -51,20 +65,9 @@ fi
 DATE=$(date +%Y-%m-%d)
 
 if [ "$INTERVAL" -gt 1 ]; then
-    LAST=""
-    for f in "$BACKUP_DIR"/*.zip; do
-        [ -f "$f" ] || continue
-        b=$(basename "$f" .zip)
-        [[ "$b" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-        [[ "$b" > "$LAST" ]] && LAST="$b"
+    for ((i = 0; i < INTERVAL; i++)); do
+        own_backup "$BACKUP_DIR/$(date -u -d "$DATE -$i days" +%Y-%m-%d).zip" && exit 0
     done
-    if [ -n "$LAST" ]; then
-        LAST_TS=$(date -d "$LAST" +%s 2>/dev/null)
-        NOW_TS=$(date -d "$DATE" +%s 2>/dev/null)
-        if [ -n "$LAST_TS" ] && [ -n "$NOW_TS" ] && [ "$NOW_TS" -ge "$LAST_TS" ]; then
-            [ $(( (NOW_TS - LAST_TS) / 86400 )) -lt "$INTERVAL" ] && exit 0
-        fi
-    fi
 fi
 
 for d in "$BACKUP_DIR"/.staging-??????; do
@@ -75,25 +78,23 @@ trap 'rm -rf "$TMPDIR"' EXIT
 : > "$TMPDIR/.logsviewer-staging"
 
 HAS_FILES=0
+NOT_COPIED=""
 
 PHP=""
 for p in /usr/bin/php /usr/local/bin/php /usr/local/emhttp/plugins/dynamix/scripts/php; do
     [ -x "$p" ] && PHP="$p" && break
 done
 
-declare -A CUSTOM_PATHS_MAP
-CUSTOM_FILE="/boot/config/plugins/logsviewer/custom-paths.json"
-if [ -n "$PHP" ] && [ -f "$CUSTOM_FILE" ]; then
-    while IFS=$'\t' read -r slug fpath; do
-        [ -z "$slug" ] && continue
-        case "$fpath" in
-            /var/log/*|/mnt/user/*|/mnt/cache/*) ;;
-            *) continue ;;
-        esac
-        case "$fpath" in *..*) continue ;; esac
-        CUSTOM_PATHS_MAP["$slug"]="$fpath"
-    done < <("$PHP" -r '
+SYS_LOGS=$(get_cfg BACKUP_ENABLED_SYSTEM_LOGS)
+CUSTOM_LOGS=$(get_cfg BACKUP_ENABLED_CUSTOM_LOGS)
+
+declare -A LOG_PATHS
+if [ -n "$SYS_LOGS$CUSTOM_LOGS" ]; then
+    while IFS= read -r -d '' key && IFS= read -r -d '' fpath; do
+        LOG_PATHS["$key"]="$fpath"
+    done < <("$PHP" -d display_errors=0 -r '
         require "/usr/local/emhttp/plugins/logsviewer/include/logsviewer-datepath.php";
+        foreach (LV_SYSTEM_LOGS as $key => $log) echo $key . "\0" . $log[1] . "\0";
         $f = "/boot/config/plugins/logsviewer/custom-paths.json";
         if (!is_file($f)) exit(0);
         $a = @json_decode(@file_get_contents($f), true);
@@ -101,51 +102,35 @@ if [ -n "$PHP" ] && [ -f "$CUSTOM_FILE" ]; then
         foreach ($a as $e) {
             if (!is_array($e)) continue;
             $label = (string)($e["label"] ?? "");
-            $path  = (string)($e["path"]  ?? "");
-            if ($label === "" || $path === "") continue;
+            $path  = lv_expand_date_path((string)($e["path"] ?? ""));
+            $real  = lv_log_path_allowed($path) ? realpath($path) : false;
+            if ($label === "" || $real === false) continue;
             $slug = strtolower(preg_replace("/[^a-z0-9]+/", "-", strtolower($label)));
             $slug = trim((string)$slug, "-");
             if ($slug === "") continue;
-            echo $slug . "\t" . lv_expand_date_path($path) . "\n";
+            echo "custom:" . $slug . "\0" . $real . "\0";
         }
     ' 2>/dev/null)
+    [ ${#LOG_PATHS[@]} -gt 0 ] || fail "could not read the list of logs"
 fi
 
-SYS_LOGS=$(get_cfg BACKUP_ENABLED_SYSTEM_LOGS)
 if [ -n "$SYS_LOGS" ]; then
     mkdir -p "$TMPDIR/system"
     IFS=',' read -ra LOGS <<< "$SYS_LOGS"
     for log in "${LOGS[@]}"; do
-        case "$log" in
-            syslog)          [ -f /var/log/syslog ] && cp /var/log/syslog "$TMPDIR/system/syslog.log" && HAS_FILES=1 ;;
-            syslog-previous) [ -f /boot/logs/syslog-previous ] && cp /boot/logs/syslog-previous "$TMPDIR/system/syslog-previous.log" && HAS_FILES=1 ;;
-            dmesg)           [ -f /var/log/dmesg ] && cp /var/log/dmesg "$TMPDIR/system/dmesg.log" && HAS_FILES=1 ;;
-            graphql-api.log) [ -f /var/log/graphql-api.log ] && cp /var/log/graphql-api.log "$TMPDIR/system/graphql-api.log" && HAS_FILES=1 ;;
-            nginx-error)     [ -f /var/log/nginx/error.log ] && cp /var/log/nginx/error.log "$TMPDIR/system/nginx-error.log" && HAS_FILES=1 ;;
-            phplog)          [ -f /var/log/phplog ] && cp /var/log/phplog "$TMPDIR/system/phplog.log" && HAS_FILES=1 ;;
-            libvirt)         [ -f /var/log/libvirt/libvirtd.log ] && cp /var/log/libvirt/libvirtd.log "$TMPDIR/system/libvirt.log" && HAS_FILES=1 ;;
-        esac
+        case "$log" in ''|*:*) continue ;; esac
+        copy_log "${LOG_PATHS[$log]}" "$TMPDIR/system/${log%.log}.log"
     done
     rmdir "$TMPDIR/system" 2>/dev/null
 fi
 
-CUSTOM_LOGS=$(get_cfg BACKUP_ENABLED_CUSTOM_LOGS)
 if [ -n "$CUSTOM_LOGS" ]; then
     mkdir -p "$TMPDIR/custom"
     IFS=',' read -ra CLOGS <<< "$CUSTOM_LOGS"
     for clog in "${CLOGS[@]}"; do
         case "$clog" in
             custom:*)
-                slug="${clog#custom:}"
-                fpath="${CUSTOM_PATHS_MAP[$slug]:-}"
-                [ -z "$fpath" ] && continue
-                [ -f "$fpath" ] || continue
-                rpath=$(readlink -f "$fpath" 2>/dev/null)
-                [ -z "$rpath" ] && continue
-                case "$rpath" in /var/log/*|/mnt/user/*|/mnt/cache/*) ;; *) continue ;; esac
-                safe=$(echo "$slug" | tr -cd 'a-zA-Z0-9._-')
-                [ -z "$safe" ] && continue
-                cp "$rpath" "$TMPDIR/custom/${safe}.log" && HAS_FILES=1
+                copy_log "${LOG_PATHS[$clog]}" "$TMPDIR/custom/${clog#custom:}.log"
                 ;;
         esac
     done
@@ -168,7 +153,7 @@ if [ -n "$SCRIPT_LOGS" ]; then
                 rpath=$(readlink -f "$fpath" 2>/dev/null)
                 [ -z "$rpath" ] && continue
                 case "$rpath" in /tmp/user.scripts/tmpScripts/*) ;; *) continue ;; esac
-                cp "$rpath" "$TMPDIR/scripts/${folder}.log" && HAS_FILES=1
+                copy_log "$rpath" "$TMPDIR/scripts/${folder}.log"
                 ;;
         esac
     done
@@ -199,16 +184,22 @@ if [ -n "$VMS" ]; then
         case "$vm" in ''|*/*) continue ;; esac
         VMLOG=$(readlink -f "/var/log/libvirt/qemu/${vm}.log" 2>/dev/null)
         case "$VMLOG" in /var/log/libvirt/qemu/*) ;; *) continue ;; esac
-        [ -f "$VMLOG" ] && cp "$VMLOG" "$TMPDIR/vms/${vm}.log" && HAS_FILES=1
+        copy_log "$VMLOG" "$TMPDIR/vms/${vm}.log"
     done
     rmdir "$TMPDIR/vms" 2>/dev/null
 fi
 
-[ "$HAS_FILES" -eq 0 ] && exit 0
+if [ "$HAS_FILES" -eq 0 ]; then
+    [ -z "$NOT_COPIED" ] && exit 0
+    fail "could not copy $NOT_COPIED"
+fi
 
 ZIP="$BACKUP_DIR/${DATE}.zip"
-if [ -n "$PHP" ] && [ -s "$ZIP" ]; then
-    "$PHP" -r '
+NEW="$TMPDIR/.${DATE}.zip"
+if [ -e "$ZIP" ]; then
+    own_backup "$ZIP" || fail "${DATE}.zip in the backup folder is damaged or not a backup of this plugin"
+    cp -p "$ZIP" "$NEW" 2>/dev/null || fail "could not copy ${DATE}.zip"
+    [ -n "$PHP" ] && "$PHP" -r '
         $ticked = ["system" => $argv[2], "custom" => $argv[3], "scripts" => $argv[4], "docker" => $argv[5], "vms" => $argv[6]];
         $prefix = ["custom" => "custom:", "scripts" => "script:"];
         $za = class_exists("ZipArchive") ? new ZipArchive() : null;
@@ -220,20 +211,17 @@ if [ -n "$PHP" ] && [ -s "$ZIP" ]; then
             if (!in_array($key, explode(",", $ticked[$m[1]]), true)) $za->deleteIndex($i);
         }
         @$za->close();
-    ' -- "$ZIP" "$SYS_LOGS" "$CUSTOM_LOGS" "$SCRIPT_LOGS" "$DOCKER_CONTAINERS" "$VMS" 2>/dev/null
+    ' -- "$NEW" "$SYS_LOGS" "$CUSTOM_LOGS" "$SCRIPT_LOGS" "$DOCKER_CONTAINERS" "$VMS" 2>/dev/null
 fi
 
 cd "$TMPDIR" || exit 1
-(umask 077; zip -r "$ZIP" . -x ".*" > /dev/null 2>&1)
-ZIP_RC=$?
-if [ "$ZIP_RC" -eq 3 ]; then
-    logger -t logsviewer "backup not written: ${DATE}.zip in the backup folder is not a zip archive"
-elif [ "$ZIP_RC" -ne 0 ]; then
-    logger -t logsviewer "backup not written: zip exited $ZIP_RC"
-fi
+(umask 077; zip -r "$NEW" . -x ".*" > /dev/null 2>&1) || fail "zip exited $?"
+mv -f "$NEW" "$ZIP" 2>/dev/null || fail "could not put ${DATE}.zip in the backup folder"
+[ -n "$NOT_COPIED" ] && logger -t logsviewer "backup written, but could not copy $NOT_COPIED"
 
-CUTOFF=$(date -d "-${RETENTION} months" +%Y-%m-%d 2>/dev/null)
+CUTOFF=$(date -u -d "${DATE%-*}-15 -${RETENTION} months" +%Y-%m 2>/dev/null)
 if [ -n "$CUTOFF" ]; then
+    CUTOFF="$CUTOFF-${DATE##*-}"
     for f in "$BACKUP_DIR"/*.zip; do
         [ ! -f "$f" ] && continue
         FDATE=$(basename "$f" .zip)
@@ -244,4 +232,4 @@ if [ -n "$CUTOFF" ]; then
     done
 fi
 
-[ "$ZIP_RC" -eq 0 ] || exit 1
+exit 0

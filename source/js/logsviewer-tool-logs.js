@@ -1,6 +1,6 @@
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -18,6 +18,7 @@ var _active     = null;
 var _currentRow = null;
 var _rawLines   = [];
 var _sevs       = [];
+var _lineSources = [];
 var _counts     = { info: 0, warning: 0, error: 0, critical: 0, success: 0 };
 
 var _mode        = 'live';
@@ -27,24 +28,18 @@ var _filterLevel = '';
 var _filterTimer = null;
 
 var _pollTimer   = null;
-var _refreshSecs = (function () {
-    var n = parseInt(_cfg.refreshSecs, 10);
-    return (n === 3 || n === 5 || n === 10 || n === 20) ? n : 5;
-})();
+var _refreshSecs = _cfg.refreshSecs;
 var _pollMs      = _refreshSecs * 1000;
 var _refreshOn   = _cfg.refreshOn !== false;
 var _follow      = _cfg.autoScroll !== false;
 var _hoverPause  = _cfg.pauseOnHover !== false;
-var _exportFormat = (function () {
-    var f = String(_cfg.exportFormat || 'txt').toLowerCase();
-    return (f === 'txt' || f === 'json' || f === 'csv') ? f : 'txt';
-})();
+var _exportFormat = _cfg.exportFormat;
+var _utcOffsets  = _cfg.utcOffsets || [];
 var _inFlight    = false;
 var _fetchGen    = 0;
 var _lastHash    = null;
 var _autoScroll  = true;
 var _visible     = false;
-var _lastUpdate  = null;
 
 var _ctxLine      = '';
 var _ctxSelection = '';
@@ -75,6 +70,8 @@ var LEVEL_KEEP = {
     'only-warning': { warning: 1 },
     'only-error':   { error: 1 }
 };
+
+var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 window.LVT_TAB = window.LVT_TAB || { _handlers: {}, register: function(t,h){ this._handlers[t]=h; } };
 window.LVT_TAB.register('logs', {
@@ -125,7 +122,8 @@ function bindGlobal() {
           e.stopPropagation();
           var $menu = $('#lvtFilterDdMenu');
           var willOpen = $menu.prop('hidden');
-          $menu.prop('hidden', !willOpen);
+          $menu.prop('hidden', !willOpen).css('left', '');
+          if (willOpen) $menu.css('left', Math.min(0, document.documentElement.clientWidth - 8 - $menu[0].getBoundingClientRect().right));
           $('#lvtFilterDdBtn').attr('aria-expanded', willOpen ? 'true' : 'false');
       })
 
@@ -184,7 +182,9 @@ function bindGlobal() {
 
     $(document).on('contextmenu', '#lvtLogContent .lvt-log-line', function (e) {
         e.preventDefault();
-        _ctxLine = $(this).text();
+        var source = $(this).children('.lvt-merge-badge').text();
+        var line   = $(this).text();
+        _ctxLine = source ? '[' + source + '] ' + line.slice(source.length) : line;
         var sel  = (window.getSelection && String(window.getSelection() || '').trim()) || '';
         _ctxSelection = sel;
         showContextMenu(e.clientX, e.clientY, $(this));
@@ -285,14 +285,14 @@ function setMode(m) {
         $('#lvtSidebar .lvt-source').removeClass('is-merge-selected');
         _lastHash = null;
         _autoScroll = true;
-        _rawLines = []; _sevs = []; _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+        clearLines();
         _currentRow = null;
         updateStatusbar();
         if (_active) {
             $('#lvtLogContent').html(
                 '<div class="lvt-log-empty">' +
                   '<i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i>' +
-                  '<div>Loading…</div>' +
+                  '<div>' + LVI18n.e('Loading…') + '</div>' +
                 '</div>'
             );
             fetchOnce(true);
@@ -301,7 +301,7 @@ function setMode(m) {
             $('#lvtLogContent').html(
                 '<div class="lvt-log-placeholder">' +
                   '<i class="fa fa-list-alt" aria-hidden="true"></i>' +
-                  '<p>Choose a source from the left to start viewing logs.</p>' +
+                  '<p>' + LVI18n.e('Choose a source from the left to start viewing logs.') + '</p>' +
                 '</div>'
             );
         }
@@ -376,7 +376,7 @@ function updatePollIndicator() {
         .toggleClass('lvt-poll-indicator--off', !_refreshOn);
 
     $ind.css('--lvt-poll-pulse', _refreshSecs + 's');
-    $('#lvtPollLabel').text(!_refreshOn ? 'auto-refresh off' : (_paused ? 'paused' : (_refreshSecs + 'sec · LIVE')));
+    $('#lvtPollLabel').text(!_refreshOn ? LVI18n.t('auto-refresh off') : (_paused ? LVI18n.t('paused') : LVI18n.t('{seconds}sec · LIVE', { seconds: _refreshSecs })));
 }
 
 function toNewest() {
@@ -485,9 +485,8 @@ function selectSourceFromEl(el) {
     _active = { category: cat, name: name, label: label };
     _lastHash = null;
     _autoScroll = true;
-    _rawLines = []; _sevs = []; _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+    clearLines();
     _currentRow = null;
-    _lastUpdate = null;
 
     $('#lvtSidebar .lvt-source').removeClass('is-active');
     $el.addClass('is-active');
@@ -498,7 +497,7 @@ function selectSourceFromEl(el) {
     $('#lvtLogContent').html(
         '<div class="lvt-log-empty">' +
           '<i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i>' +
-          '<div>Loading…</div>' +
+          '<div>' + LVI18n.e('Loading…') + '</div>' +
         '</div>'
     );
     updateStatusbar();
@@ -544,7 +543,6 @@ function fetchOnce(resetHash, retried) {
         if (gen !== _fetchGen) return;
         if (_paused && !resetHash) return;
         if (resp && resp.unchanged === true) {
-            _lastUpdate = new Date();
             if ($('#lvtLogContent .lvt-log-error').length) renderVisible();
             else if (_follow && !_paused) toNewest();
             updateStatusbar();
@@ -555,11 +553,10 @@ function fetchOnce(resetHash, retried) {
         for (var i = 0; i < rows.length; i++) {
             if (rows[i] && rows[i].name === _active.name) { match = rows[i]; break; }
         }
-        if (!match) { renderEmpty('No data returned for this source.'); return; }
+        if (!match) { renderEmpty(LVI18n.t('No data returned for this source.')); return; }
 
         var hashHeader = xhr.getResponseHeader('X-LV-Hash');
         if (hashHeader) _lastHash = hashHeader;
-        _lastUpdate = new Date();
 
         ingestRow(match);
         renderVisible();
@@ -569,8 +566,8 @@ function fetchOnce(resetHash, retried) {
         if (gen !== _fetchGen) return;
         if (_paused && !resetHash) return;
         var failed = function () {
-            var msg = (xhr && xhr.status) ? ('HTTP ' + xhr.status) : 'network error';
-            renderError('Failed to fetch logs (' + msg + ').');
+            var reason = (xhr && xhr.status) ? ('HTTP ' + xhr.status) : LVI18n.t('network error');
+            renderError(LVI18n.t('Failed to fetch logs ({reason}).', { reason: reason }));
         };
 
         if (xhr && xhr.status === 403 && !retried) {
@@ -604,16 +601,24 @@ function refreshToken(cb) {
     }).fail(function () { cb(false); });
 }
 
+function clearLines() {
+    _rawLines = []; _sevs = []; _lineSources = [];
+    _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+}
+
+function rowLines(row) {
+    var raw   = row.note ? LVI18n.t(row.note, { name: row.display_name }) : unescapeHtml(String(row.log || ''));
+    var lines = raw.split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    return lines;
+}
+
 function ingestRow(row) {
     _currentRow = row;
-    var raw = unescapeHtml(String(row.log || ''));
-    var lines = raw.split('\n');
-
-    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    clearLines();
+    var lines = rowLines(row);
 
     _rawLines = lines;
-    _sevs = new Array(lines.length);
-    _counts = { info:0, warning:0, error:0, critical:0, success:0 };
     for (var i = 0; i < lines.length; i++) {
         var s = classify(lines[i]);
         _sevs[i] = s;
@@ -624,7 +629,7 @@ function ingestRow(row) {
 function renderVisible() {
     var $log = $('#lvtLogContent');
     if (!_rawLines.length) {
-        if (_currentRow) renderEmpty('Log is empty.');
+        if (_currentRow) renderEmpty(LVI18n.t('Log is empty.'));
         return;
     }
 
@@ -651,7 +656,7 @@ function renderVisible() {
         $log.html(
             '<div class="lvt-log-empty">' +
               '<i class="fa fa-search-minus" aria-hidden="true"></i>' +
-              '<div>No lines match the current filter.</div>' +
+              '<div>' + LVI18n.e('No lines match the current filter.') + '</div>' +
             '</div>'
         );
     } else {
@@ -660,7 +665,7 @@ function renderVisible() {
 
     if (ftext) {
         $('#lvtFilterCount').prop('hidden', false)
-            .text(shown + ' of ' + _rawLines.length + ' lines');
+            .text(LVI18n.t('{shown} of {total} lines', { shown: shown, total: _rawLines.length }));
     } else {
         $('#lvtFilterCount').prop('hidden', true);
     }
@@ -711,7 +716,7 @@ function updateStatusbar() {
 
     $('.lvt-sev-count--critical').toggleClass('has-count', _counts.critical > 0);
 
-    if (_active && _currentRow && _currentRow.file_size != null) {
+    if (_active && _active.category !== 'docker' && _currentRow && _currentRow.file_size != null) {
         setSidebarSize(_active.category, _active.name, _currentRow.file_size);
     }
 }
@@ -815,7 +820,7 @@ function applyMergeSelectionUI() {
     var $clear = $('#lvtMergeClear');
     if (!_mergeSources.length) {
         $chips.empty();
-        $text.text('Pick 2+ sources from the sidebar to merge them by timestamp');
+        $text.text(LVI18n.t('Pick 2+ sources from the sidebar to merge them by timestamp'));
         $clear.prop('hidden', true);
         return;
     }
@@ -828,11 +833,12 @@ function applyMergeSelectionUI() {
         html += '<span class="lvt-merge-chip">' +
                   '<span class="lvt-merge-chip__dot" style="background:' + c + '"></span>' +
                   escapeHtml(s.label) +
-                  '<button type="button" class="lvt-merge-chip__x" data-key="' + escapeHtml(k) + '" title="Remove">&times;</button>' +
+                  '<button type="button" class="lvt-merge-chip__x" data-key="' + escapeHtml(k) + '" title="' + LVI18n.e('Remove') + '">&times;</button>' +
                 '</span>';
     }
     $chips.html(html);
-    $text.text(_mergeSources.length + (_mergeSources.length === 1 ? ' source' : ' sources') + ' merged');
+    var count = _mergeSources.length;
+    $text.text(count === 1 ? LVI18n.t('{count} source merged', { count: count }) : LVI18n.t('{count} sources merged', { count: count }));
     $clear.prop('hidden', false);
 }
 
@@ -840,11 +846,11 @@ function renderMergeEmpty() {
     $('#lvtLogContent').html(
         '<div class="lvt-log-placeholder">' +
           '<i class="fa fa-link" aria-hidden="true"></i>' +
-          '<p>Pick two or more sources from the sidebar to view a timestamp-ordered merged log.</p>' +
+          '<p>' + LVI18n.e('Pick two or more sources from the sidebar to view a timestamp-ordered merged log.') + '</p>' +
         '</div>'
     );
 
-    _rawLines = []; _sevs = []; _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+    clearLines();
     _currentRow = null;
     _mergeGen++;
     _mergeInFlight = 0;
@@ -870,7 +876,7 @@ function fetchMerge(retried) {
     $('#lvtLogContent').html(
         '<div class="lvt-log-empty">' +
           '<i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i>' +
-          '<div>Fetching ' + sources.length + ' source' + (sources.length === 1 ? '' : 's') + '…</div>' +
+          '<div>' + (left === 1 ? LVI18n.e('Fetching {count} source…', { count: left }) : LVI18n.e('Fetching {count} sources…', { count: left })) + '</div>' +
         '</div>'
     );
 
@@ -903,20 +909,22 @@ function fetchMerge(retried) {
                 if (rows[i] && rows[i].name === src.name) { match = rows[i]; break; }
             }
             if (match) {
-                var raw = unescapeHtml(String(match.log || ''));
-                var lines = raw.split('\n');
-                if (lines.length && lines[lines.length - 1] === '') lines.pop();
+                var lines = rowLines(match);
                 var srcKey   = mergeKey(src.category, src.name);
                 var srcColor = sourceColor(srcKey);
+                var prev     = null;
                 for (var li = 0; li < lines.length; li++) {
                     var line = lines[li];
                     if (!line) continue;
+                    var ts = lineTime(line, prev);
+                    if (ts !== null) prev = ts;
+                    if (ts !== null && src.category === 'docker') line = line.replace(/^\d{4}-\d{2}-\d{2}T\S+ ?/, serverStamp(ts) + ' ');
                     results.push({
                         src:    src,
                         srcKey: srcKey,
                         color:  srcColor,
                         line:   line,
-                        ts:     parseLineTimestampJS(line),
+                        ts:     ts,
                         sev:    classify(line),
                         idx:    li,
                     });
@@ -959,24 +967,22 @@ function renderMerged(items, anyFailed, sources) {
         $('#lvtLogContent').html(
             '<div class="lvt-log-empty">' +
               '<i class="fa fa-inbox" aria-hidden="true"></i>' +
-              '<div>No content returned for the selected sources.</div>' +
+              '<div>' + LVI18n.e('No content returned for the selected sources.') + '</div>' +
             '</div>'
         );
-        _rawLines = []; _sevs = []; _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+        clearLines();
         updateStatusbar();
         return;
     }
 
-    _rawLines = []; _sevs = []; _counts = { info:0, warning:0, error:0, critical:0, success:0 };
+    clearLines();
     var html = '';
-    var totalSize = 0;
-    var totalLines = 0;
     for (var i = 0; i < items.length; i++) {
         var it = items[i];
         _rawLines.push(it.line);
         _sevs.push(it.sev);
+        _lineSources.push(it.src.label);
         if (it.sev && _counts.hasOwnProperty(it.sev)) _counts[it.sev]++;
-        totalLines++;
 
         html += '<div class="lvt-log-line' + (it.sev ? ' lvt-log-line--' + it.sev : '') + '">' +
                   '<span class="lvt-merge-badge" style="' + sourceBadgeStyle(it.color) + '">' +
@@ -989,8 +995,7 @@ function renderMerged(items, anyFailed, sources) {
     var $log = $('#lvtLogContent');
     $log.html(html);
 
-    _currentRow = { total_lines: totalLines, file_size: totalSize };
-    _lastUpdate = new Date();
+    _currentRow = { total_lines: items.length };
     updateStatusbar();
 
     settleScroll();
@@ -998,9 +1003,9 @@ function renderMerged(items, anyFailed, sources) {
     if (anyFailed) {
 
         var $warn = $(
-            '<div class="lvt-log-empty" style="padding:.5rem;color:var(--lvt-sev-warn);justify-content:flex-start">' +
+            '<div class="lvt-log-empty" style="padding:.5rem;color:var(--lvt-t-amber);justify-content:flex-start">' +
               '<i class="fa fa-exclamation-triangle"></i>' +
-              '<div style="margin-left:.4rem">Some sources failed to load. Showing partial results.</div>' +
+              '<div style="margin-left:.4rem">' + LVI18n.e('Some sources failed to load. Showing partial results.') + '</div>' +
             '</div>'
         );
         $log.prepend($warn);
@@ -1018,76 +1023,64 @@ function sourceBadgeStyle(hex) {
     var c = String(hex).replace('#', '');
     if (c.length === 3) c = c[0]+c[0]+c[1]+c[1]+c[2]+c[2];
     var r = parseInt(c.substr(0,2),16), g = parseInt(c.substr(2,2),16), b = parseInt(c.substr(4,2),16);
-    return 'background:rgba(' + r + ',' + g + ',' + b + ',.16);' +
-           'color:' + hex + ';' +
+    var tint = 'rgba(' + r + ',' + g + ',' + b + ',.16)';
+    return '--lvt-src:' + hex + ';' +
+           'background-image:linear-gradient(' + tint + ',' + tint + ');' +
            'border:1px solid rgba(' + r + ',' + g + ',' + b + ',.45)';
 }
 
-function parseLineTimestampJS(line) {
-    if (!line) return null;
-    var months = { Jan:0, Feb:1, Mar:2, Apr:3, May:4, Jun:5, Jul:6, Aug:7, Sep:8, Oct:9, Nov:10, Dec:11 };
-    var m;
-
-    function localEpoch(y, mo0, d, h, mi, s) {
-        return new Date(y, mo0, d, h, mi, s).getTime();
-    }
-
-    function inferYearEpoch(mo0, d, h, mi, s) {
-        var y = new Date().getFullYear();
-        var t = localEpoch(y, mo0, d, h, mi, s);
-        if (t > Date.now() + 86400000) t = localEpoch(y - 1, mo0, d, h, mi, s);
-        return t;
-    }
-
-    m = line.match(/^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})/);
-    if (m && months[m[1]] != null) {
-        return inferYearEpoch(months[m[1]], parseInt(m[2],10), parseInt(m[3],10), parseInt(m[4],10), parseInt(m[5],10));
-    }
-
-    m = line.match(/^\[?(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/);
-    if (m) {
-        if (m[8]) {
-            var iso = m[1]+'-'+m[2]+'-'+m[3]+'T'+m[4]+':'+m[5]+':'+m[6] +
-                      (m[7]||'') + m[8].replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
-            var t = Date.parse(iso);
-            if (!isNaN(t)) return t;
-        }
-        return localEpoch(parseInt(m[1],10), parseInt(m[2],10)-1, parseInt(m[3],10),
-                          parseInt(m[4],10), parseInt(m[5],10), parseInt(m[6],10));
-    }
-
-    m = line.match(/^\[?(\d{4})\/(\d{2})\/(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
-    if (m) {
-        return localEpoch(parseInt(m[1],10), parseInt(m[2],10)-1, parseInt(m[3],10),
-                          parseInt(m[4],10), parseInt(m[5],10), parseInt(m[6],10));
-    }
-
-    m = line.match(/\[(\d{1,2})\/([A-Z][a-z]{2})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:\s*([+-]\d{4}))?\]/);
-    if (m && months[m[2]] != null) {
-        if (m[7]) {
-            var iso2 = m[3]+'-'+pad2(months[m[2]]+1)+'-'+pad2(parseInt(m[1],10))+'T'+m[4]+':'+m[5]+':'+m[6] +
-                       m[7].replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
-            var t2 = Date.parse(iso2);
-            if (!isNaN(t2)) return t2;
-        }
-        return localEpoch(parseInt(m[3],10), months[m[2]], parseInt(m[1],10),
-                          parseInt(m[4],10), parseInt(m[5],10), parseInt(m[6],10));
-    }
-
-    return null;
+function utcOffset(t) {
+    var offset = _utcOffsets.length ? _utcOffsets[0][1] : 0;
+    for (var i = 1; i < _utcOffsets.length && _utcOffsets[i][0] * 1000 <= t; i++) offset = _utcOffsets[i][1];
+    return offset * 1000;
 }
-function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+function serverTime(clock, prev) {
+    var before = utcOffset(clock - 86400000), after = utcOffset(clock + 86400000);
+    var t = clock - before, late = clock - after;
+    if (utcOffset(late) === after && (utcOffset(t) !== before || t < prev - 60000)) t = late;
+    return t;
+}
+
+function serverStamp(t) {
+    var d = new Date(t + utcOffset(t));
+    return MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() + ' ' + d.toISOString().slice(11, 19);
+}
+
+function lineTime(line, prev) {
+    var m, clock, zone;
+    if ((m = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})/.exec(line)) && MONTHS.indexOf(m[1]) !== -1) {
+        var now  = Date.now();
+        var year = new Date(now + utcOffset(now)).getUTCFullYear();
+        clock = Date.UTC(year, MONTHS.indexOf(m[1]), m[2], m[3], m[4], m[5]);
+        if (serverTime(clock, prev) > now + 86400000) clock = Date.UTC(year - 1, MONTHS.indexOf(m[1]), m[2], m[3], m[4], m[5]);
+    } else if ((m = /^\[?(\d{4})([-/])(\d{2})\2(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?\d*(Z|[+-]\d{2}:?\d{2})?/.exec(line))) {
+        clock = Date.UTC(m[1], m[3] - 1, m[4], m[5], m[6], m[7]) + Math.round((m[8] || 0) * 1000);
+        zone  = m[9];
+    } else if ((m = /\[(\d{1,2})\/([A-Z][a-z]{2})\/(\d{4}):(\d{2}):(\d{2}):(\d{2})(?:\s*([+-]\d{4}))?\]/.exec(line)) && MONTHS.indexOf(m[2]) !== -1) {
+        clock = Date.UTC(m[3], MONTHS.indexOf(m[2]), m[1], m[4], m[5], m[6]);
+        zone  = m[7];
+    } else if ((m = /^\[(\d{1,2})-([A-Z][a-z]{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})(?: ([^\]]+))?\]/.exec(line)) && MONTHS.indexOf(m[2]) !== -1) {
+        clock = Date.UTC(m[3], MONTHS.indexOf(m[2]), m[1], m[4], m[5], m[6]);
+        zone  = m[7] === 'UTC' ? 'Z' : '';
+    } else {
+        return null;
+    }
+    if (!zone) return serverTime(clock, prev);
+    m = /([+-])(\d{2}):?(\d{2})/.exec(zone);
+    return m ? clock - (m[1] === '-' ? -1 : 1) * (m[2] * 60 + Number(m[3])) * 60000 : clock;
+}
 
 function buildContextMenu() {
     if (document.getElementById('lvtLogCtxMenu')) return;
     var html =
-      '<div class="lvt-ctxmenu" id="lvtLogCtxMenu" hidden role="menu">' +
+      '<div class="lvt-ctxmenu' + (_cfg.lightTheme ? ' lvt-light' : '') + '" id="lvtLogCtxMenu"' + (_cfg.locale ? ' lang="' + _cfg.locale.replace('_', '-') + '"' : '') + ' hidden role="menu">' +
         '<div class="lvt-ctxmenu__item" data-action="copy" role="menuitem">' +
-          '<i class="fa fa-copy" aria-hidden="true"></i> Copy line' +
+          '<i class="fa fa-copy" aria-hidden="true"></i> ' + LVI18n.e('Copy line') +
         '</div>' +
         '<div class="lvt-ctxmenu__sep"></div>' +
         '<div class="lvt-ctxmenu__item" data-action="filter" role="menuitem" id="lvtCtxFilter">' +
-          '<i class="fa fa-filter" aria-hidden="true"></i> Filter on selection' +
+          '<i class="fa fa-filter" aria-hidden="true"></i> ' + LVI18n.e('Filter on selection') +
         '</div>' +
       '</div>';
     document.body.insertAdjacentHTML('beforeend', html);
@@ -1100,11 +1093,10 @@ function showContextMenu(x, y, $line) {
     var $f = $('#lvtCtxFilter');
     if (_ctxSelection) {
         $f.removeClass('lvt-ctxmenu__item--disabled')
-          .html('<i class="fa fa-filter" aria-hidden="true"></i> Filter on &ldquo;' +
-                escapeHtml(truncate(_ctxSelection, 30)) + '&rdquo;');
+          .html('<i class="fa fa-filter" aria-hidden="true"></i> ' + LVI18n.e('Filter on “{text}”', { text: truncate(_ctxSelection, 30) }));
     } else {
         $f.addClass('lvt-ctxmenu__item--disabled')
-          .html('<i class="fa fa-filter" aria-hidden="true"></i> Filter on selection');
+          .html('<i class="fa fa-filter" aria-hidden="true"></i> ' + LVI18n.e('Filter on selection'));
     }
 
     $m.prop('hidden', false).css({ left: '-9999px', top: '-9999px' });
@@ -1221,25 +1213,24 @@ function downloadCurrentLog() {
 
     var fmt = _exportFormat;
     var ext = (fmt === 'json') ? '.json' : (fmt === 'csv') ? '.csv' : '.log';
+    var fields = (_lineSources.length ? ['source'] : []).concat('severity', 'line');
+    var rows   = _rawLines.map(function (line, i) {
+        return { source: _lineSources[i], severity: _sevs[i] || 'info', line: line };
+    });
     var text;
     if (fmt === 'json') {
-        var rows = _rawLines.map(function (ln, i) {
-            return { severity: _sevs[i] || 'info', line: ln };
-        });
-        text = JSON.stringify(rows, null, 2) + '\n';
+        text = JSON.stringify(rows, fields, 2) + '\n';
     } else if (fmt === 'csv') {
         var esc = function (s) {
             s = String(s);
             if (/^[\t\r]*[=+\-@]/.test(s)) s = "'" + s;
             return '"' + s.replace(/"/g, '""') + '"';
         };
-        var out = ['severity,line'];
-        for (var i = 0; i < _rawLines.length; i++) {
-            out.push(esc(_sevs[i] || 'info') + ',' + esc(_rawLines[i]));
-        }
-        text = out.join('\n') + '\n';
+        text = fields.join(',') + '\n' + rows.map(function (row) {
+            return fields.map(function (field) { return esc(row[field]); }).join(',') + '\n';
+        }).join('');
     } else {
-        text = _rawLines.join('\n') + '\n';
+        text = rows.map(function (row) { return (row.source ? '[' + row.source + '] ' : '') + row.line + '\n'; }).join('');
     }
 
     var filename = sanitizeFilenamePart(base) + stamp + ext;

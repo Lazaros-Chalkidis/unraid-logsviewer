@@ -1,6 +1,6 @@
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -37,13 +37,13 @@ function loadTab(tab) {
     $panel.html(
         '<div class="lvt-loading">' +
           '<div class="lvt-loading__spinner"><i class="fa fa-circle-o-notch fa-spin" aria-hidden="true"></i></div>' +
-          '<div class="lvt-loading__text">Loading…</div>' +
+          '<div class="lvt-loading__text">' + LVI18n.e('Loading…') + '</div>' +
         '</div>'
     );
 
     $.ajax({
         url: _tabLoaderUrl,
-        data: { tab: tab },
+        data: { tab: tab, locale: _cfg.locale || '' },
         type: 'GET',
         dataType: 'html',
         timeout: 15000,
@@ -59,10 +59,10 @@ function loadTab(tab) {
         var status = xhr && xhr.status ? xhr.status : 0;
         $panel.html(
             '<div class="lvt-error">' +
-              '<strong>Failed to load tab "' + escHtml(tab) + '"</strong>' +
+              '<strong>' + LVI18n.e('Failed to load tab "{tab}"', { tab: tab }) + '</strong>' +
               (status ? ' &middot; HTTP ' + status : '') +
-              '<div style="margin-top:.4rem;font-size:.85rem;opacity:.75;">' +
-                'Refresh the page or check the server log.' +
+              '<div style="margin-top:.4rem;font-size:.85rem;">' +
+                LVI18n.e('Refresh the page or check the server log.') +
               '</div>' +
             '</div>'
         );
@@ -116,12 +116,6 @@ function notifyTabReady(tab) {
     } catch (e) {
         console.error('[LVT] tab handler error for "' + tab + '":', e);
     }
-}
-
-function escHtml(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
-        return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]);
-    });
 }
 
 })();

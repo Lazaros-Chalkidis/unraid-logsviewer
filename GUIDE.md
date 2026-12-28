@@ -17,10 +17,12 @@ Settings live separately, under **Settings > Logs Viewer Settings**, in four
 tabs: Dashboard Widget, Tool Page, Backup Logs and Alerts. Each tab is a stack
 of sections, click a heading to open it. Nothing is saved until you press
 **Apply**, which stays grey until something on the page differs from what is
-saved. **Reset to Defaults** only touches the tab you are on, and it waits
-for Apply too. It unticks the sources of that tab as well, leaving only the
-four default system logs on the Dashboard and Tool tabs. Custom log paths are
-not removed.
+saved. If it cannot save, with a flash drive that is full or read-only for
+example, it says so, nothing is changed on the drive and what you typed stays
+on the page. **Reset to Defaults** only touches the tab you are on, and it
+waits for Apply too. It unticks the sources of that tab as well, leaving only
+the four default system logs on the Dashboard and Tool tabs. Custom log paths
+are not removed.
 
 ![Tools, Viewers Suite, Logs Viewer](mockups/01-where-it-lives.svg)
 
@@ -47,6 +49,11 @@ yet. It cannot be ticked, there is nothing to show. A row you ticked earlier
 keeps its tick when its log is empty again, a VM that has not started since
 the reboot for instance. User scripts and custom logs can be ticked ahead of
 time, and their rows say "no log yet" or "not found" until the file turns up.
+
+A container, a VM or a user script you ticked that is no longer there moves to
+the end of its list and says "not found". It keeps its tick, so a container
+that is away for a minute while it updates is not forgotten. Untick it when
+you no longer want it.
 
 A greyed row that says "unsupported name" is a VM, a script folder or a
 container whose name the settings file cannot hold: one with a comma, a double
@@ -118,7 +125,9 @@ System → Syslog". On its right it reports what changed since the last refresh,
 such as "+12 new lines" or "+1 err", and the size of the log. When someone
 signs in to the server, or fails to, it says so for a few seconds with the
 user and the address. That comes from the syslog, so it only works while
-Syslog is ticked for the widget.
+Syslog is ticked for the widget. When a refresh fails, the log on screen stays
+and this line says why, and what time that log is from, until a refresh works
+again.
 
 Three things are off until you turn them on in the Dashboard Widget tab:
 
@@ -237,9 +246,11 @@ drop it.
 
 Every line starts with a label naming the log it came from. The order comes
 from the time written in each line, and the plugin reads the usual shapes:
-`Nov 11 14:02:27`, `2026-11-11 14:02:27`, `2026/11/11 14:02:27` and the
-`[11/Nov/2026:14:02:27 +0200]` of web server logs. Docker lines get the time
-Docker recorded for them, shown in the server's time zone. A line with no time
+`Nov 11 14:02:27`, `2026-11-11 14:02:27`, `2026/11/11 14:02:27`, the
+`[11/Nov/2026:14:02:27 +0200]` of web server logs and the
+`[11-Nov-2026 14:02:27 Europe/Athens]` of the PHP log. Docker lines get the
+time Docker recorded for them, shown in the server's time zone. A time without
+an offset counts as the server's, wherever the browser is. A line with no time
 it can read goes to the top.
 
 The merged list is a snapshot. It is built when you change the selection and
@@ -247,6 +258,11 @@ does not refresh, so press **Live** and **Merge** again for a fresh one, or
 **Refresh now** when Automatic refresh is off. The level buttons and the
 search box work in Live only. Each source brings the same lines it would show
 on its own.
+
+The arrow at the top right saves the merged list too, with the source of each
+line: in front of it in square brackets, or in a field of its own when the
+format is JSON or CSV. **Copy line** copies a merged line with its source in
+square brackets as well.
 
 ## Custom logs
 
@@ -273,7 +289,7 @@ path. Apply refuses a red row and says which one, and it does the same for a
 row that has a label but no path, or a path but no label. A row left empty is
 dropped. A link that points outside the three places is not followed, the log
 never appears. A file on another pool is reached through its `/mnt/user/`
-path.
+path, whether the share has Exclusive access or not.
 
 A path can follow the date. `{YYYY}`, `{MM}` and `{DD}` are replaced with
 today's year, month and day, so
@@ -312,16 +328,18 @@ sources under **Backup sources**, empty at first.
   backup creates it, for root only. A folder that already exists keeps its
   permissions. Either way each backup file is saved for root only, so it
   cannot be opened through a share: download it from the calendar. The
-  retention deletes only the plugin's own backups: a zip named after a day
-  that holds nothing but the log folders described below. A folder of its
-  own is still the tidy choice, because the calendar and the frequency count
-  every zip in it that is named after a day.
+  calendar, the frequency and the retention go by the plugin's own backups
+  only: a zip named after a day that holds nothing but the log folders
+  described below. Other files in the folder are never touched. A folder of
+  its own is still the tidy choice, because a day whose name is already taken
+  by another file gets no backup.
 - **Backup schedule** is the time of day: 23:59, or 00:00, 02:00, 04:00 or
   06:00.
 - **Backup frequency** is every day, or every 2, 3 or 4 days, counted from
-  the newest backup in the folder.
+  the newest backup in the folder. A damaged backup does not count.
 - **Retention period** is 1 to 6 months. Older backups are deleted after each
-  run.
+  run that wrote a backup. When one cannot be written, a line goes to the
+  syslog and nothing is deleted that night.
 
 Each backup is one file named after the day, such as `2026-11-10.zip`, with a
 folder for each kind of log: `system`, `docker`, `vms`, `scripts` and
@@ -330,10 +348,15 @@ folder. It holds the whole of every log, not just the part the viewer shows.
 Nothing is written while the array is stopped. A container that no longer
 exists is left out, and so is one whose log does not arrive within five
 minutes. Every container is left out while Docker is stopped or does not
-answer within ten seconds. If the backup runs twice on one day the same file
-is updated, and the logs of sources you unticked in between are taken out of
-it. A file that already has the day's name and is not a zip archive is left
-alone: that day's backup is not written, and a line in the syslog says so.
+answer within ten seconds. A log that cannot be copied whole, because the
+disk is full for example, is left out and a line in the syslog names it.
+
+If the backup runs twice on one day the same file is updated. The logs of
+sources you unticked in between are taken out of it, and a source that cannot
+be read the second time keeps its copy from the first. The file is replaced
+only when the new one is complete. A file that already has the day's name and
+is damaged, or is not a backup of the plugin, is left alone: that day's backup
+is not written, and a line in the syslog says so.
 
 ![The backup calendar](mockups/08-backup-calendar.svg)
 
@@ -368,15 +391,24 @@ A rule has:
   history. The menu above the field adds MITRE ATT&CK technique numbers, and a
   tag like `T1110` becomes a link to its MITRE page
 - **Sources**, the logs it looks in: the system logs, every custom log, every
-  user script, and **Docker (all containers)**
+  user script, and **Docker (all containers)**. One that no longer exists
+  says "not found" and stays in the rule until you untick it
 
-The scanner only reads what was written since its previous pass, so turning
-alerts on does not dig up old lines. In each pass a rule fires at most once
+The scanner only reads what was written since its previous pass, and only in
+logs that some rule looks at. A rule that is new to a log starts with what is
+written from then on. Switching
+alerts on marks where every log ends at that moment, so old lines are not dug
+up: not the ones from before alerts were ever on, and not the ones a log got
+while alerts were switched off. A log that was empty or not there yet at
+the previous pass is read from its first line, and so is a log that was
+replaced or written again from the top. In each pass a rule fires at most once
 per source, on the first new line that matches, however many more follow.
 From a file it takes at most 16 megabytes of new lines in one pass, whole
-lines only, and carries on from there in the next.
+lines only, and carries on from there in the next. A last line that has no
+line end yet is left for the next pass.
 **Docker (all containers)** looks at what each container wrote since the
-previous pass, error output included, going back two scan intervals at most.
+previous pass, error output included, going back two scan intervals at most
+and never past the moment alerts were switched on.
 A container that has just stopped is read one last time, so the lines it
 wrote on its way down are not missed. A container whose lines Docker does not
 hand over within 30 seconds is skipped in that pass.
@@ -393,8 +425,10 @@ its way down. After a power cut the entries since the last stop are missing.
 
 **Mute** on a history entry silences that rule for 1 hour, 24 hours, 7 days or
 permanently, at once and without Apply. A muted rule is skipped entirely: no
-notification and no history. The same menu unmutes it. **Scan now** runs a
-pass straight away, and **Clear History** empties the list after asking.
+notification and no history, and what a log gets in the meantime is not
+reported when the mute ends. The same menu unmutes it, and removing a rule
+removes its mute. **Scan now** runs a pass straight away, or says that one is
+already running, and **Clear History** empties the list after asking.
 
 One thing to know: Reset to Defaults on this tab empties the rule list.
 
@@ -407,7 +441,8 @@ The widget has more to adjust, all under **Log display**: font size, font
 family, background colour and seven theme presets. The four named fonts are
 web fonts from Google Fonts, and without internet access the widget falls back
 to the system monospace. A preset brings its own background, so picking a
-background colour sets the preset back to Default.
+background colour sets the preset back to Default. The letters follow the
+colour you pick, dark on a light one and light on a dark one.
 
 **Highlight levels** colours the level words in the widget, and **Keywords
 only** leaves notice, debug and trace plain. Under **Layout** the counters,
@@ -417,12 +452,21 @@ hidden.
 The Tools page has two sizes of text, and the choice covers the sidebar as
 well.
 
+The pages are in the language chosen in Unraid, under **Settings**, **Display
+Settings**, when that is Greek, German, French, Italian, Spanish, Portuguese,
+Russian, Swedish or Chinese. Portuguese is there for Portugal and for Brazil,
+and Chinese in simplified and in traditional characters. With any other
+language they are in English. The names of the logs and of the ready-made
+rules, the notifications and what goes into an export or a backup are always
+in English, and so is this guide.
+
 ## Large logs
 
 The viewer reads the end of a log, never all of it: the last 5000 lines at
-most, and for a file no more than its last megabyte. **Show only last N
-lines**, under Performance on both tabs, brings that down to 200, 500, 800 or
-1500. The counters, the filters and the search work on those lines.
+most, and no more than the last megabyte of a file or the last 4 megabytes of
+a container. **Show only last N lines**, under Performance on both tabs,
+brings that down to 200, 500, 800 or 1500. The counters, the filters and the
+search work on those lines.
 
 The line count is for the whole file where it can be: always on the Tools
 page, and in the widget while no filter is on and the full log is shown. On a
@@ -448,7 +492,9 @@ What it writes is small:
   drive.
 - Working files go to `/tmp/logsviewer_cache`, which is in memory and starts
   empty after a reboot. That is why the alert scanner starts from the end of
-  each log after a reboot.
+  each log after a reboot. If the pages show HTTP 503 in place of the logs,
+  another program has put something of its own under that name: delete it, and
+  the next page you open makes the folder again.
 - Backups go to the folder you chose.
 
 Removing the plugin leaves the settings and the backups where they are.

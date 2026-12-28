@@ -5,255 +5,127 @@ Title="Logs Viewer Settings"
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
 require_once '/usr/local/emhttp/plugins/dynamix/include/Helpers.php';
 require_once '/usr/local/emhttp/plugins/logsviewer/include/logsviewer_api.php';
+require_once '/usr/local/emhttp/plugins/logsviewer/include/logsviewer_i18n.php';
+
+lv_i18n_init($locale ?? '');
 
 $plugin_name = 'logsviewer';
 $cfg_file = "/boot/config/plugins/{$plugin_name}/{$plugin_name}.cfg";
 $lv_tabs = ['dash', 'tool', 'backup', 'alerts'];
 $lv_tab_file = '/tmp/logsviewer_cache/settings-tab';
 
-$script_display_names = [
-  'syslog' => 'Syslog',
-  'syslog-previous' => 'Syslog Previous',
-  'dmesg' => 'Dmesg',
-  'graphql-api.log' => 'GraphQL API',
-  'nginx-error' => 'Nginx Errors',
-  'phplog' => 'PHP Log',
-  'libvirt' => 'Libvirt',
-];
-
-$yn = static function($v, $default = '0') {
-  $v = (string)($v ?? $default);
-  return ($v === '1') ? '1' : '0';
-};
-$sanitize_hex = static function($v, $fallback = '') {
-  $v = trim((string)$v);
-  if ($v === '') return $fallback;
-  if ($v[0] !== '#') $v = '#'.$v;
-  if (!preg_match('/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/', $v)) return $fallback;
-  if (strlen($v) === 4) {
-    $v = '#'.$v[1].$v[1].$v[2].$v[2].$v[3].$v[3];
-  }
-  return strtolower($v);
-};
-
-$lv_tail_lines = ['0'=>'Full log - Default','200'=>'200','500'=>'500','800'=>'800','1500'=>'1500'];
-$lv_font_sizes = ['1.125rem'=>'Default','1.25rem'=>'Large'];
-
-$lv_selects = [
-  'REFRESH_INTERVAL'     => ['10', ['3'=>'3s','5'=>'5s','10'=>'10s - Default','20'=>'20s','30'=>'30s','60'=>'60s']],
-  'LOG_FONT_SIZE'        => ['1.125rem', $lv_font_sizes],
-  'LOG_FONT_FAMILY'      => ['system', ['system'=>'System Mono - Default','monospace'=>'Generic Monospace','jetbrains'=>'JetBrains Mono (web font)','fira'=>'Fira Code (web font)','sourcecodepro'=>'Source Code Pro (web font)','ibmplex'=>'IBM Plex Mono (web font)']],
-  'THEME_PRESET'         => ['default', ['default'=>'Default - Current','terminal'=>'Terminal','dim'=>'Dim','contrast'=>'High Contrast','midnight'=>'Midnight','ocean'=>'Ocean','monokai'=>'Monokai']],
-  'SYNTAX_ENGINE'        => ['hljs', ['hljs'=>'Highlight.js - Default','prism'=>'Prism']],
-  'HIGHLIGHT_MODE'       => ['full', ['full'=>'Full - Default','keywords'=>'Keywords only']],
-  'EXPORT_FORMAT'        => ['log', ['log'=>'.log - Default','txt'=>'.txt','json'=>'.json']],
-  'AUTO_SCROLL_DEFAULT'  => ['1', ['1'=>'On - Default','0'=>'Off']],
-  'TAIL_LINES'           => ['0', $lv_tail_lines],
-  'TOOL_TAIL_LINES'      => ['0', $lv_tail_lines],
-  'TOOL_LOG_FONT_SIZE'   => ['1.125rem', $lv_font_sizes],
-  'TOOL_REFRESH_SECS'    => ['5', ['3'=>'3 seconds','5'=>'5 seconds - Default','10'=>'10 seconds','20'=>'20 seconds']],
-  'TOOL_EXPORT_FORMAT'   => ['txt', ['txt'=>'Plain text (.log)','json'=>'JSON (.json)','csv'=>'CSV (.csv)']],
-  'BACKUP_RETENTION'     => ['3', ['1'=>'1 Month','2'=>'2 Months','3'=>'3 Months - Default','4'=>'4 Months','5'=>'5 Months','6'=>'6 Months']],
-  'BACKUP_SCHEDULE'      => ['23', ['23'=>'23:59 - Default','0'=>'00:00','2'=>'02:00','4'=>'04:00','6'=>'06:00']],
-  'BACKUP_INTERVAL_DAYS' => ['1', ['1'=>'Every day - Default','2'=>'Every 2 days','3'=>'Every 3 days','4'=>'Every 4 days']],
-  'ALERTS_INTERVAL'      => ['2', ['1'=>'Every 1 minute','2'=>'Every 2 minutes - Default','5'=>'Every 5 minutes']],
-];
-
-$lv_pick = static function(string $key, $v) use ($lv_selects) {
-  [$default, $options] = $lv_selects[$key];
-  return (is_string($v) && isset($options[$v])) ? $v : $default;
-};
-
-$lv_default_system = implode(',', LogsViewerEndpoint::DEFAULT_SYSTEM_LOGS);
-
+$lv_save = null;
 if (isset($_POST['#apply'])) {
-
-  $lv_post = array_filter($_POST, 'is_string');
-  $cfg_existing = parse_plugin_cfg($plugin_name, true);
-
-  $source_list = static function(string $category, string $key, string $default = '') use ($cfg_existing, $lv_post) {
-    return LogsViewerEndpoint::cleanSources($category, $lv_post[$key] ?? (string)($cfg_existing[$key] ?? $default));
-  };
-  $lv_choice = static function(string $key) use ($lv_pick, $cfg_existing, $lv_post) {
-    return $lv_pick($key, $lv_post[$key] ?? ($cfg_existing[$key] ?? null));
-  };
-
-  $new_cfg = [
-
-    'REFRESH_ENABLED'   => $yn($lv_post['REFRESH_ENABLED'] ?? ($cfg_existing['REFRESH_ENABLED'] ?? '1'), '1'),
-    'REFRESH_INTERVAL'  => $lv_choice('REFRESH_INTERVAL'),
-    'LOG_FONT_SIZE'     => $lv_choice('LOG_FONT_SIZE'),
-    'LOG_BG_COLOR'      => $sanitize_hex($lv_post['LOG_BG_COLOR'] ?? ($cfg_existing['LOG_BG_COLOR'] ?? ''), ''),
-
-    'TAIL_LINES'                 => $lv_choice('TAIL_LINES'),
-    'LOG_FONT_FAMILY'            => $lv_choice('LOG_FONT_FAMILY'),
-    'THEME_PRESET'               => $lv_choice('THEME_PRESET'),
-
-    'HIGHLIGHT_ENABLED'          => $yn($lv_post['HIGHLIGHT_ENABLED'] ?? ($cfg_existing['HIGHLIGHT_ENABLED'] ?? '1'), '1'),
-    'HIGHLIGHT_MODE'             => $lv_choice('HIGHLIGHT_MODE'),
-
-    'SYNTAX_HIGHLIGHTING'        => $yn($lv_post['SYNTAX_HIGHLIGHTING'] ?? ($cfg_existing['SYNTAX_HIGHLIGHTING'] ?? '0')),
-    'SYNTAX_ENGINE'              => $lv_choice('SYNTAX_ENGINE'),
-
-    'SEARCH_ENABLED'             => $yn($lv_post['SEARCH_ENABLED'] ?? '0'),
-    'SEARCH_HIGHLIGHT'           => $yn($lv_post['SEARCH_HIGHLIGHT'] ?? '0'),
-
-    'AUTO_SCROLL_DEFAULT'         => $lv_choice('AUTO_SCROLL_DEFAULT'),
-    'PAUSE_ON_HOVER'              => $yn($lv_post['PAUSE_ON_HOVER'] ?? '0'),
-
-    'SHOW_BADGES'                 => $yn($lv_post['SHOW_BADGES'] ?? ($cfg_existing['SHOW_BADGES'] ?? '1'), '1'),
-    'SHOW_TOTAL_LINES'            => $yn($lv_post['SHOW_TOTAL_LINES'] ?? ($cfg_existing['SHOW_TOTAL_LINES'] ?? '1'), '1'),
-    'SHOW_TIMESTAMP'              => $yn($lv_post['SHOW_TIMESTAMP'] ?? ($cfg_existing['SHOW_TIMESTAMP'] ?? '1'), '1'),
-    'SHOW_FILTER_DROPDOWN'        => $yn($lv_post['SHOW_FILTER_DROPDOWN'] ?? ($cfg_existing['SHOW_FILTER_DROPDOWN'] ?? '1'), '1'),
-    'SHOW_TOAST'                  => $yn($lv_post['SHOW_TOAST'] ?? ($cfg_existing['SHOW_TOAST'] ?? '1'), '1'),
-
-    'EXPORT_FORMAT'               => $lv_choice('EXPORT_FORMAT'),
-    'EXPORT_INCLUDE_TIMESTAMP'    => $yn($lv_post['EXPORT_INCLUDE_TIMESTAMP'] ?? ($cfg_existing['EXPORT_INCLUDE_TIMESTAMP'] ?? '1'), '1'),
-
-    'TOOL_LOG_FONT_SIZE'             => $lv_choice('TOOL_LOG_FONT_SIZE'),
-    'TOOL_TAIL_LINES'                => $lv_choice('TOOL_TAIL_LINES'),
-    'TOOL_REFRESH_ENABLED'           => $yn($lv_post['TOOL_REFRESH_ENABLED'] ?? ($cfg_existing['TOOL_REFRESH_ENABLED'] ?? '1'), '1'),
-    'TOOL_REFRESH_SECS'              => $lv_choice('TOOL_REFRESH_SECS'),
-    'TOOL_EXPORT_FORMAT'             => $lv_choice('TOOL_EXPORT_FORMAT'),
-    'TOOL_AUTO_SCROLL'               => $yn($lv_post['TOOL_AUTO_SCROLL'] ?? ($cfg_existing['TOOL_AUTO_SCROLL'] ?? '1'), '1'),
-    'TOOL_PAUSE_ON_HOVER'            => $yn($lv_post['TOOL_PAUSE_ON_HOVER'] ?? ($cfg_existing['TOOL_PAUSE_ON_HOVER'] ?? '1'), '1'),
-
-    'DASH_ENABLED_SYSTEM_LOGS'       => $source_list('system', 'DASH_ENABLED_SYSTEM_LOGS', $lv_default_system),
-    'DASH_ENABLED_DOCKER_CONTAINERS' => $source_list('docker', 'DASH_ENABLED_DOCKER_CONTAINERS'),
-    'DASH_ENABLED_VMS'               => $source_list('vm', 'DASH_ENABLED_VMS'),
-    'DASH_ENABLED_USER_SCRIPTS'      => $source_list('script', 'DASH_ENABLED_USER_SCRIPTS'),
-    'DASH_ENABLED_CUSTOM_LOGS'       => $source_list('custom', 'DASH_ENABLED_CUSTOM_LOGS'),
-
-    'TOOL_ENABLED_SYSTEM_LOGS'       => $source_list('system', 'TOOL_ENABLED_SYSTEM_LOGS', $lv_default_system),
-    'TOOL_ENABLED_DOCKER_CONTAINERS' => $source_list('docker', 'TOOL_ENABLED_DOCKER_CONTAINERS'),
-    'TOOL_ENABLED_VMS'               => $source_list('vm', 'TOOL_ENABLED_VMS'),
-    'TOOL_ENABLED_USER_SCRIPTS'      => $source_list('script', 'TOOL_ENABLED_USER_SCRIPTS'),
-    'TOOL_ENABLED_CUSTOM_LOGS'       => $source_list('custom', 'TOOL_ENABLED_CUSTOM_LOGS'),
-
-    'BACKUP_ENABLED'                  => $yn($lv_post['BACKUP_ENABLED'] ?? ($cfg_existing['BACKUP_ENABLED'] ?? '0')),
-    'BACKUP_RETENTION'                => $lv_choice('BACKUP_RETENTION'),
-    'BACKUP_STORAGE'                  => LogsViewerEndpoint::backupPath($lv_post['BACKUP_STORAGE'] ?? '') ?? ($cfg_existing['BACKUP_STORAGE'] ?? '/mnt/user/appdata/Logs-Viewer-Backup'),
-    'BACKUP_SCHEDULE'                 => $lv_choice('BACKUP_SCHEDULE'),
-    'BACKUP_INTERVAL_DAYS'            => $lv_choice('BACKUP_INTERVAL_DAYS'),
-    'BACKUP_ENABLED_SYSTEM_LOGS'      => $source_list('system', 'BACKUP_ENABLED_SYSTEM_LOGS'),
-    'BACKUP_ENABLED_DOCKER_CONTAINERS'=> $source_list('docker', 'BACKUP_ENABLED_DOCKER_CONTAINERS'),
-    'BACKUP_ENABLED_VMS'              => $source_list('vm', 'BACKUP_ENABLED_VMS'),
-    'BACKUP_ENABLED_USER_SCRIPTS'     => $source_list('script', 'BACKUP_ENABLED_USER_SCRIPTS'),
-    'BACKUP_ENABLED_CUSTOM_LOGS'      => $source_list('custom', 'BACKUP_ENABLED_CUSTOM_LOGS'),
-
-    'ALERTS_ENABLED'                  => $yn($lv_post['ALERTS_ENABLED'] ?? ($cfg_existing['ALERTS_ENABLED'] ?? '0')),
-    'ALERTS_INTERVAL'                 => $lv_choice('ALERTS_INTERVAL'),
-  ];
-
-  foreach (['REFRESH_ENABLED','SYNTAX_HIGHLIGHTING'] as $_bf) {
-    $new_cfg[$_bf] = ($new_cfg[$_bf] === '1') ? '1' : '0';
+  LogsViewerEndpoint::loadAlertsLib();
+  $lv_post  = array_filter($_POST, 'is_string');
+  $lv_rules = json_decode($lv_post['ALERT_RULES_JSON'] ?? '', true);
+  $lv_rules = is_array($lv_rules) ? lv_alert_clean_rules($lv_rules) : null;
+  $lv_save  = ['error' => null];
+  foreach ($lv_rules ?? [] as $_i => $_rule) {
+    if ($_rule['is_regex'] && lv_alert_regex($_rule['pattern']) === null) { $lv_save = ['error' => 'regex', 'rule' => $_i]; break; }
   }
-
-  LogsViewerEndpoint::writeIfChanged($cfg_file, LogsViewerEndpoint::cfgToIni($new_cfg));
-  if (in_array($lv_post['lv_active_tab'] ?? '', $lv_tabs, true) && lv_cache_dir() !== null) {
-    LogsViewerEndpoint::writeIfChanged($lv_tab_file, $lv_post['lv_active_tab']);
-  }
-
-  $cronFlash = '/boot/config/plugins/logsviewer/logsviewer.cron';
-  $flashLines = '';
-
-  if (($new_cfg['BACKUP_ENABLED'] ?? '0') === '1') {
-    $schedHour = (int)($new_cfg['BACKUP_SCHEDULE'] ?? 23);
-    $schedMin  = ($schedHour === 23) ? 59 : 0;
-    $flashLines .= "# LogsViewer backup schedule:\n{$schedMin} {$schedHour} * * * /usr/local/emhttp/plugins/logsviewer/logsviewer-backup.sh >/dev/null 2>&1\n";
-  }
-
-  if (($new_cfg['ALERTS_ENABLED'] ?? '0') === '1') {
-    $alertInterval = (int)($new_cfg['ALERTS_INTERVAL'] ?? 5);
-    if ($alertInterval < 1) $alertInterval = 5;
-    $flashLines .= "# LogsViewer alerts schedule:\n*/{$alertInterval} * * * * /usr/local/emhttp/plugins/logsviewer/logsviewer-alerts.sh >/dev/null 2>&1\n";
-  }
-
-  foreach (['/etc/cron.d/logsviewer-backup','/etc/cron.d/logsviewer-alerts','/boot/config/plugins/logsviewer/logsviewer-cron.conf','/boot/config/plugins/logsviewer/logsviewer-backup.cron','/boot/config/plugins/logsviewer/logsviewer-alerts.cron'] as $_old) {
-    if (is_file($_old)) @unlink($_old);
-  }
-
-  if ($flashLines !== (is_file($cronFlash) ? (string)@file_get_contents($cronFlash) : '')) {
-    if ($flashLines !== '') LogsViewerEndpoint::atomicWrite($cronFlash, $flashLines);
-    elseif (is_file($cronFlash)) @unlink($cronFlash);
-  }
-
-  if (is_executable('/usr/local/sbin/update_cron')) {
-    @exec('/usr/local/sbin/update_cron 2>/dev/null', $_cronOut, $_cronRc);
-    if ($_cronRc !== 0) @exec(lv_bin('logger') . ' -t logsviewer ' . escapeshellarg("update_cron exited {$_cronRc}, schedule not refreshed"));
-  } else {
-    @exec(lv_bin('logger') . ' -t logsviewer ' . escapeshellarg('update_cron missing, schedule not refreshed'));
-  }
-
-  $alertRulesRaw = (string)($lv_post['ALERT_RULES_JSON'] ?? '');
-  if ($alertRulesRaw !== '') {
-    $alertRules = @json_decode($alertRulesRaw, true);
-    if (is_array($alertRules)) {
-      $_json = json_encode($alertRules, JSON_PRETTY_PRINT);
-      if ($_json !== false) LogsViewerEndpoint::writeIfChanged('/boot/config/plugins/logsviewer/alerts-rules.json', $_json, '[]');
-    }
-  }
-
-  $customPathsRaw = (string)($lv_post['CUSTOM_PATHS_JSON'] ?? '');
-  if ($customPathsRaw !== '') {
-    $allowedPrefixes = ['/var/log/', '/mnt/user/', '/mnt/cache/'];
-    $rawArr = @json_decode($customPathsRaw, true);
-    if (is_array($rawArr)) {
-      $valid = [];
-      $seen  = [];
-      foreach ($rawArr as $e) {
-        if (!is_array($e)) continue;
-        $label = trim((string)($e['label'] ?? ''));
-        $path  = trim((string)($e['path']  ?? ''));
-        if ($label === '' || $path === '') continue;
-        if ($path[0] !== '/') $path = '/' . $path;
-        if (strpos($path, '..') !== false) continue;
-        $okPrefix = false;
-        foreach ($allowedPrefixes as $p) { if (strpos($path, $p) === 0) { $okPrefix = true; break; } }
-        if (!$okPrefix) continue;
-        $slug = strtolower(preg_replace('/[^a-z0-9]+/', '-', strtolower($label)));
-        $slug = trim((string)$slug, '-');
-        if ($slug === '' || isset($seen[$slug])) continue;
-        $seen[$slug] = true;
-        $valid[] = ['label' => $label, 'path' => $path];
-      }
-      $_json = json_encode($valid, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-      if ($_json !== false) LogsViewerEndpoint::writeIfChanged('/boot/config/plugins/logsviewer/custom-paths.json', $_json, '[]');
-    }
-  }
-
-  $cfg = $new_cfg;
-} else {
-  $cfg = parse_plugin_cfg($plugin_name, true);
 }
 
-LogsViewerEndpoint::migrateLegacySources($cfg);
+if ($lv_save !== null && $lv_save['error'] === null) {
 
-$bg_default = $cfg['LOG_BG_COLOR'] ?? '';
+  $cfg_existing = LogsViewerEndpoint::readCfg();
+  if (LogsViewerEndpoint::backupPath($lv_post['BACKUP_STORAGE'] ?? '') === null) unset($lv_post['BACKUP_STORAGE']);
+  $new_cfg = LogsViewerEndpoint::settings($lv_post + $cfg_existing);
+
+  $cronFlash = '/boot/config/plugins/logsviewer/logsviewer.cron';
+  $cronLines = '';
+  if ($new_cfg['BACKUP_ENABLED'] === '1') {
+    $schedMin   = ($new_cfg['BACKUP_SCHEDULE'] === '23') ? 59 : 0;
+    $cronLines .= "# LogsViewer backup schedule:\n{$schedMin} {$new_cfg['BACKUP_SCHEDULE']} * * * /usr/local/emhttp/plugins/logsviewer/logsviewer-backup.sh >/dev/null 2>&1\n";
+  }
+  if ($new_cfg['ALERTS_ENABLED'] === '1') {
+    $cronLines .= "# LogsViewer alerts schedule:\n*/{$new_cfg['ALERTS_INTERVAL']} * * * * /usr/local/emhttp/plugins/logsviewer/logsviewer-alerts.sh >/dev/null 2>&1\n";
+  }
+
+  $lv_files = [$cfg_file => LogsViewerEndpoint::cfgToIni($new_cfg), $cronFlash => $cronLines === '' ? null : $cronLines];
+  if ($lv_rules !== null) $lv_files[LogsViewerEndpoint::ALERT_RULES_FILE] = json_encode($lv_rules, JSON_PRETTY_PRINT);
+
+  $rawArr = json_decode($lv_post['CUSTOM_PATHS_JSON'] ?? '', true);
+  if (is_array($rawArr)) {
+    $valid = [];
+    $seen  = [];
+    foreach ($rawArr as $e) {
+      if (!is_array($e)) continue;
+      $label = trim((string)($e['label'] ?? ''));
+      $path  = trim((string)($e['path']  ?? ''));
+      if ($label === '' || $path === '') continue;
+      if ($path[0] !== '/') $path = '/' . $path;
+      if (strpos($path, '..') !== false) continue;
+      $okPrefix = false;
+      foreach (['/var/log/', '/mnt/user/', '/mnt/cache/'] as $p) { if (strpos($path, $p) === 0) { $okPrefix = true; break; } }
+      if (!$okPrefix) continue;
+      $slug = strtolower(preg_replace('/[^a-z0-9]+/', '-', strtolower($label)));
+      $slug = trim((string)$slug, '-');
+      if ($slug === '' || isset($seen[$slug])) continue;
+      $seen[$slug] = true;
+      $valid[] = ['label' => $label, 'path' => $path];
+    }
+    $lv_files[LogsViewerEndpoint::CUSTOM_PATHS_FILE] = json_encode($valid, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+  }
+  $lv_files = array_filter($lv_files, fn($text, $file) => $text !== '[]' || is_file($file), ARRAY_FILTER_USE_BOTH);
+
+  if (!LogsViewerEndpoint::writeAll($lv_files)) {
+    $lv_save['error'] = 'write';
+    lv_syslog('settings not saved, could not write to the flash drive');
+  } else {
+    if (in_array($lv_post['lv_active_tab'] ?? '', $lv_tabs, true) && lv_cache_dir() !== null) {
+      LogsViewerEndpoint::writeAll([$lv_tab_file => $lv_post['lv_active_tab']]);
+    }
+
+    if (($cfg_existing['ALERTS_ENABLED'] ?? '0') !== '1' && $new_cfg['ALERTS_ENABLED'] === '1') {
+      @exec(lv_cmd('bash', '/usr/local/emhttp/plugins/logsviewer/logsviewer-alerts.sh mark', 20) . ' >/dev/null 2>&1', $_markOut, $_markRc);
+      if ($_markRc !== 0) lv_syslog("alert scanner exited {$_markRc}, logs not marked as read");
+    }
+
+    foreach (['/etc/cron.d/logsviewer-backup','/etc/cron.d/logsviewer-alerts','/boot/config/plugins/logsviewer/logsviewer-cron.conf','/boot/config/plugins/logsviewer/logsviewer-backup.cron','/boot/config/plugins/logsviewer/logsviewer-alerts.cron'] as $_old) {
+      if (is_file($_old)) @unlink($_old);
+    }
+
+    @exec('/usr/local/sbin/update_cron 2>/dev/null', $_cronOut, $_cronRc);
+    if ($_cronRc !== 0) {
+      lv_syslog("update_cron exited {$_cronRc}, schedule not refreshed");
+      if ($cronLines !== '' || strpos((string)@file_get_contents('/etc/cron.d/root'), '/plugins/logsviewer/') !== false) $lv_save['error'] = 'schedule';
+    }
+
+    if ($lv_rules !== null) LogsViewerEndpoint::dropOrphanMutes($lv_rules);
+  }
+}
+
+$cfg = LogsViewerEndpoint::readCfg();
+LogsViewerEndpoint::migrateLegacySources($cfg);
+$cfg = LogsViewerEndpoint::settings($cfg);
+
+$bg_default = $cfg['LOG_BG_COLOR'];
 
 $lv_light_class = LogsViewerEndpoint::lightTheme() ? ' lv-light' : '';
+$bg_theme = $lv_light_class ? '#ffffff' : '#1b1b1b';
 
 $active_tab = $_POST['lv_active_tab'] ?? (lv_cache_dir() !== null && is_file($lv_tab_file) ? @file_get_contents($lv_tab_file) : 'dash');
 if (!in_array($active_tab, $lv_tabs, true)) $active_tab = 'dash';
 
-$lv_tog = static function($name, $cfg, $default = '0', $on = 'Enabled', $off = 'Disabled') {
-  $v = ($cfg[$name] ?? $default) === '1';
+$lv_tog = static function($name, $cfg, $on = 'Enabled', $off = 'Disabled') {
+  $v = $cfg[$name] === '1';
   $cls = $v ? 'on' : 'off';
-  $txt = $v ? $on : $off;
-  return '<label class="lv-toggle"><input type="hidden" name="' . htmlspecialchars($name) . '" value="0"><input type="checkbox" name="' . htmlspecialchars($name) . '" value="1"' . ($v ? ' checked' : '') . '><span class="lv-toggle-track"></span></label><span class="lv-toggle-txt ' . $cls . '">' . $txt . '</span>';
+  $on  = lv_e($on);
+  $off = lv_e($off);
+  return '<label class="lv-toggle"><input type="hidden" name="' . htmlspecialchars($name) . '" value="0"><input type="checkbox" name="' . htmlspecialchars($name) . '" value="1"' . ($v ? ' checked' : '') . '><span class="lv-toggle-track"></span></label><span class="lv-toggle-txt ' . $cls . '" data-on="' . $on . '" data-off="' . $off . '">' . ($v ? $on : $off) . '</span>';
 };
 
-$lv_options = static function(string $key, $cfg) use ($lv_selects, $lv_pick) {
-  $cur = $lv_pick($key, $cfg[$key] ?? null);
+$lv_options = static function(string $key, $cfg) {
   $html = '';
-  foreach ($lv_selects[$key][1] as $v => $label) {
-    $html .= '<option value="' . htmlspecialchars((string)$v) . '"' . ((string)$v === $cur ? ' selected' : '') . '>' . htmlspecialchars($label) . '</option>';
+  foreach (LogsViewerEndpoint::SETTINGS[$key][1] as $v => $label) {
+    $html .= '<option value="' . htmlspecialchars((string)$v) . '"' . ((string)$v === $cfg[$key] ? ' selected' : '') . '>' . lv_e($label) . '</option>';
   }
   return $html;
 };
@@ -270,20 +142,20 @@ if (is_readable($_lvVersionFile)) {
 <style>.logsviewer-settings{visibility:hidden;}</style>
 <link rel="stylesheet" type="text/css" href="/plugins/logsviewer/css/settings.css?v=<?php echo @filemtime('/usr/local/emhttp/plugins/logsviewer/css/settings.css') ?: time(); ?>">
 
-<form name="scriptlogs_settings" method="post" autocomplete="off" class="logsviewer-settings<?php echo $lv_light_class; ?>">
+<form name="scriptlogs_settings" method="post" autocomplete="off" class="logsviewer-settings<?php echo $lv_light_class; ?>"<?= lv_i18n_lang() ?>>
 
   <div class="lv-tabs" id="lvTopTabs">
     <div class="lv-tab<?php echo ($active_tab === 'dash') ? ' active' : ''; ?>" id="lvTabDashboard" role="button" tabindex="0">
-      <span class="lv-tabicon">▦</span> Dashboard Widget
+      <span class="lv-tabicon">▦</span> <?= lv_e('Dashboard Widget') ?>
     </div>
     <div class="lv-tab<?php echo ($active_tab === 'tool') ? ' active' : ''; ?>" id="lvTabTool" role="button" tabindex="0">
-      <span class="lv-tabicon">▦</span> Tool Page
+      <span class="lv-tabicon">▦</span> <?= lv_e('Tool Page') ?>
     </div>
     <div class="lv-tab<?php echo ($active_tab === 'backup') ? ' active' : ''; ?>" id="lvTabBackup" role="button" tabindex="0">
-      <span class="lv-tabicon">▦</span> Backup Logs
+      <span class="lv-tabicon">▦</span> <?= lv_e('Backup Logs') ?>
     </div>
     <div class="lv-tab<?php echo ($active_tab === 'alerts') ? ' active' : ''; ?>" id="lvTabAlerts" role="button" tabindex="0">
-      <span class="lv-tabicon">▦</span> Alerts
+      <span class="lv-tabicon">▦</span> <?= lv_e('Alerts') ?>
     </div>
   </div>
 
@@ -293,25 +165,25 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Behavior</span>
-        <span class="lv-pill">Safe defaults</span>
+        <span><?= lv_e('Behavior') ?></span>
+        <span class="lv-pill"><?= lv_e('Safe defaults') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Automatic refresh</div>
+          <div class="lv-r-label"><?= lv_e('Automatic refresh') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('TOOL_REFRESH_ENABLED', $cfg, '1'); ?>
-            <span class="lv-r-desc">Auto-refresh the live log without reloading</span>
+            <?php echo $lv_tog('TOOL_REFRESH_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Auto-refresh the live log without reloading') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Refresh interval</div>
+          <div class="lv-r-label"><?= lv_e('Refresh interval') ?></div>
           <div class="lv-r-field">
             <select name="TOOL_REFRESH_SECS" class="lv-select">
               <?php echo $lv_options('TOOL_REFRESH_SECS', $cfg); ?>
             </select>
-            <span class="lv-r-desc">How often the live log view refreshes. The footer badge dot pulses at this rate.</span>
+            <span class="lv-r-desc"><?= lv_e('How often the live log view refreshes. The footer badge dot pulses at this rate.') ?></span>
           </div>
         </div>
       </div>
@@ -319,27 +191,27 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Log display</span>
-        <span class="lv-pill">Appearance</span>
+        <span><?= lv_e('Log display') ?></span>
+        <span class="lv-pill"><?= lv_e('Appearance') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Log font size</div>
+          <div class="lv-r-label"><?= lv_e('Log font size') ?></div>
           <div class="lv-r-field">
             <select name="TOOL_LOG_FONT_SIZE" class="lv-select">
               <?php echo $lv_options('TOOL_LOG_FONT_SIZE', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Applies to log content and the sidebar source list</span>
+            <span class="lv-r-desc"><?= lv_e('Applies to log content and the sidebar source list') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Export format</div>
+          <div class="lv-r-label"><?= lv_e('Export format') ?></div>
           <div class="lv-r-field">
             <select name="TOOL_EXPORT_FORMAT" class="lv-select">
               <?php echo $lv_options('TOOL_EXPORT_FORMAT', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Format used by the download button. JSON and CSV include the per-line severity.</span>
+            <span class="lv-r-desc"><?= lv_e('Format used by the download button. JSON and CSV include the per-line severity.') ?></span>
           </div>
         </div>
       </div>
@@ -347,23 +219,23 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Autoscroll</span>
-        <span class="lv-pill">Behavior</span>
+        <span><?= lv_e('Autoscroll') ?></span>
+        <span class="lv-pill"><?= lv_e('Behavior') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Autoscroll</div>
+          <div class="lv-r-label"><?= lv_e('Autoscroll') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('TOOL_AUTO_SCROLL', $cfg, '1'); ?>
-            <span class="lv-r-desc">Goes back to the newest line when the pointer leaves the log</span>
+            <?php echo $lv_tog('TOOL_AUTO_SCROLL', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Goes back to the newest line when the pointer leaves the log') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Pause on hover</div>
+          <div class="lv-r-label"><?= lv_e('Pause on hover') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('TOOL_PAUSE_ON_HOVER', $cfg, '1'); ?>
-            <span class="lv-r-desc">Holds the view still while the pointer is over the log</span>
+            <?php echo $lv_tog('TOOL_PAUSE_ON_HOVER', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Holds the view still while the pointer is over the log') ?></span>
           </div>
         </div>
       </div>
@@ -371,18 +243,18 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Performance</span>
-        <span class="lv-pill">Optional</span>
+        <span><?= lv_e('Performance') ?></span>
+        <span class="lv-pill"><?= lv_e('Optional') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Show only last N lines</div>
+          <div class="lv-r-label"><?= lv_e('Show only last N lines') ?></div>
           <div class="lv-r-field">
             <select name="TOOL_TAIL_LINES" class="lv-select">
               <?php echo $lv_options('TOOL_TAIL_LINES', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Caps every refresh to the last N lines. Full log still stops at 5000.</span>
+            <span class="lv-r-desc"><?= lv_e('Caps every refresh to the last N lines. Full log still stops at 5000.') ?></span>
           </div>
         </div>
       </div>
@@ -390,136 +262,136 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Log source options</span>
-        <span class="lv-pill">Tool only</span>
+        <span><?= lv_e('Log source options') ?></span>
+        <span class="lv-pill"><?= lv_e('Tool only') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-sources-wrap">
 
           <div class="lv-sub-card" id="lvToolSystemCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">System Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('System Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvToolSystemWrap">
               <div id="lvToolSystemLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning system logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning system logs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvToolSystemActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvToolSystemSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvToolSystemDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvToolSystemSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvToolSystemDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvToolDockerCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">Docker Containers Log</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('Docker Containers Log') ?></div>
             <div class="lv-sub-card-bd" id="lvToolDockerWrap">
               <div id="lvToolDockerLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning Docker containers...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning Docker containers...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvToolDockerActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvToolDockerSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvToolDockerDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvToolDockerScan" class="lv-scan-btn" title="Scan for containers"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvToolDockerSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvToolDockerDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvToolDockerScan" class="lv-scan-btn" title="<?= lv_e('Scan for containers') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvToolDockerUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> Docker is not installed or not running.
+                <i class="fa fa-info-circle"></i> <?= lv_e('Docker is not installed or not running.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvToolVmCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">VM Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('VM Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvToolVmWrap">
               <div id="lvToolVmLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning VMs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning VMs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvToolVmActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvToolVmSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvToolVmDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvToolVmScan" class="lv-scan-btn" title="Scan for VMs"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvToolVmSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvToolVmDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvToolVmScan" class="lv-scan-btn" title="<?= lv_e('Scan for VMs') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvToolVmUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No VMs found on this system.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No VMs found on this system.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvToolScriptCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">User Scripts</span>
-              <span class="lv-pill" title="Per-tab enable list">Tool only</span>
+              <span class="lv-sub-card-title"><?= lv_e('User Scripts') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list') ?>"><?= lv_e('Tool only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvToolScriptWrap">
               <div id="lvToolScriptLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning User Scripts...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning User Scripts...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Logs appear once a script has run in the background or on a schedule.</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Logs appear once a script has run in the background or on a schedule.') ?></div>
               <div id="lvToolScriptActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvToolScriptSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvToolScriptDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvToolScriptSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvToolScriptDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvToolScriptUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> The User Scripts plugin is not installed.
+                <i class="fa fa-info-circle"></i> <?= lv_e('The User Scripts plugin is not installed.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvToolCustomCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">Custom Logs</span>
-              <span class="lv-pill" title="Per-tab enable list (Tool only)">Tool only</span>
+              <span class="lv-sub-card-title"><?= lv_e('Custom Logs') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list (Tool only)') ?>"><?= lv_e('Tool only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvToolCustomWrap">
               <div id="lvToolCustomLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Loading custom logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Loading custom logs...') ?></div>
               </div>
               <div id="lvToolCustomActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvToolCustomSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvToolCustomDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvToolCustomSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvToolCustomDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvToolCustomEmpty" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No custom log paths defined. Open the "Custom log paths" sub-card below to add some.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No custom log paths defined. Open the "Custom log paths" sub-card below to add some.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card lv-sub-card--custom-paths collapsed">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">Custom log paths</span>
-              <span class="lv-pill lv-pill--shared" title="These definitions are shared across all tabs"><i class="fa fa-link"></i> Shared</span>
+              <span class="lv-sub-card-title"><?= lv_e('Custom log paths') ?></span>
+              <span class="lv-pill lv-pill--shared" title="<?= lv_e('These definitions are shared across all tabs') ?>"><i class="fa fa-link"></i> <?= lv_e('Shared') ?></span>
             </div>
             <div class="lv-sub-card-bd">
               <div class="lv-shared-callout">
                 <i class="fa fa-info-circle lv-shared-callout-icon" aria-hidden="true"></i>
                 <div class="lv-shared-callout-body">
-                  <strong>Shared definitions.</strong>
-                  Custom log paths defined here apply across <strong>Tool page</strong>, <strong>Dashboard widget</strong>, <strong>Alerts</strong> and <strong>Backup</strong>.
-                  Adding or removing a path here will reflect in both Tool and Dashboard tabs.
+                  <strong><?= lv_e('Shared definitions.') ?></strong>
+                  <?= lv_h('Custom log paths defined here apply across {strong}Tool page{end}, {strong}Dashboard widget{end}, {strong}Alerts{end} and {strong}Backup{end}.', ['strong' => '<strong>', 'end' => '</strong>']) ?>
+                  <?= lv_e('Adding or removing a path here will reflect in both Tool and Dashboard tabs.') ?>
                 </div>
               </div>
               <p class="lv-sources-note">
-                Allowed prefixes: <code>/var/log/</code>, <code>/mnt/user/</code>, <code>/mnt/cache/</code>.
+                <span><?= lv_h('Allowed prefixes: {prefixes}.', ['prefixes' => '<code>/var/log/</code>, <code>/mnt/user/</code>, <code>/mnt/cache/</code>']) ?></span>
               </p>
               <p class="lv-sources-note">
-                <span>Date placeholders: <code>{YYYY}</code>, <code>{MM}</code> and <code>{DD}</code> are replaced with today's date, e.g. <code>/var/log/hosts/{YYYY}/{MM}/{DD}/nginx/access.log</code>.</span>
+                <span><?= lv_h('Date placeholders: {YYYY}, {MM} and {DD} are replaced with today\'s date, e.g. {example}.', ['YYYY' => '<code>{YYYY}</code>', 'MM' => '<code>{MM}</code>', 'DD' => '<code>{DD}</code>', 'example' => '<code>/var/log/hosts/<wbr>{YYYY}/{MM}/{DD}/<wbr>nginx/access.log</code>']) ?></span>
               </p>
               <div class="lv-custom-paths-list">
 
               </div>
               <div class="lv-source-actions" style="margin-top:8px;">
-                <button type="button" class="lv-action-btn lv-custom-paths-add-btn"><i class="fa fa-plus"></i> Add row</button>
+                <button type="button" class="lv-action-btn lv-custom-paths-add-btn"><i class="fa fa-plus"></i> <?= lv_e('Add row') ?></button>
               </div>
             </div>
           </div>
 
-          <input type="hidden" name="TOOL_ENABLED_SYSTEM_LOGS" id="lvToolEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_SYSTEM_LOGS'] ?? $lv_default_system); ?>">
-          <input type="hidden" name="TOOL_ENABLED_DOCKER_CONTAINERS" id="lvToolEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_DOCKER_CONTAINERS'] ?? ''); ?>">
-          <input type="hidden" name="TOOL_ENABLED_VMS" id="lvToolEnabledVms" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_VMS'] ?? ''); ?>">
-          <input type="hidden" name="TOOL_ENABLED_USER_SCRIPTS" id="lvToolEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_USER_SCRIPTS'] ?? ''); ?>">
-          <input type="hidden" name="TOOL_ENABLED_CUSTOM_LOGS" id="lvToolEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_CUSTOM_LOGS'] ?? ''); ?>">
+          <input type="hidden" name="TOOL_ENABLED_SYSTEM_LOGS" id="lvToolEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_SYSTEM_LOGS']); ?>">
+          <input type="hidden" name="TOOL_ENABLED_DOCKER_CONTAINERS" id="lvToolEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_DOCKER_CONTAINERS']); ?>">
+          <input type="hidden" name="TOOL_ENABLED_VMS" id="lvToolEnabledVms" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_VMS']); ?>">
+          <input type="hidden" name="TOOL_ENABLED_USER_SCRIPTS" id="lvToolEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_USER_SCRIPTS']); ?>">
+          <input type="hidden" name="TOOL_ENABLED_CUSTOM_LOGS" id="lvToolEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['TOOL_ENABLED_CUSTOM_LOGS']); ?>">
 
         </div>
       </div>
@@ -531,52 +403,52 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>General</span>
-        <span class="lv-pill">Backup settings</span>
+        <span><?= lv_e('General') ?></span>
+        <span class="lv-pill"><?= lv_e('Backup settings') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Enable log backups</div>
+          <div class="lv-r-label"><?= lv_e('Enable log backups') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('BACKUP_ENABLED', $cfg, '0'); ?>
-            <span class="lv-r-desc">Automatic backup of the logs you select below</span>
+            <?php echo $lv_tog('BACKUP_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Automatic backup of the logs you select below') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Retention period</div>
+          <div class="lv-r-label"><?= lv_e('Retention period') ?></div>
           <div class="lv-r-field">
             <select name="BACKUP_RETENTION" class="lv-select">
               <?php echo $lv_options('BACKUP_RETENTION', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Auto-delete backups older than this</span>
+            <span class="lv-r-desc"><?= lv_e('Auto-delete backups older than this') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Storage location</div>
+          <div class="lv-r-label"><?= lv_e('Storage location') ?></div>
           <div class="lv-r-field">
             <div>
-              <input type="text" name="BACKUP_STORAGE" id="lvBackupStorage" class="lv-text-box" style="min-width:180px; width:100%; max-width:400px;" value="<?php echo htmlspecialchars($cfg['BACKUP_STORAGE'] ?? '/mnt/user/appdata/Logs-Viewer-Backup'); ?>" placeholder="/mnt/user/appdata/Logs-Viewer-Backup">
-              <span class="lv-r-desc">Must be under /mnt/user/</span>
+              <input type="text" name="BACKUP_STORAGE" id="lvBackupStorage" class="lv-text-box" style="min-width:180px; width:100%; max-width:400px;" value="<?php echo htmlspecialchars($cfg['BACKUP_STORAGE']); ?>" placeholder="<?php echo htmlspecialchars(LogsViewerEndpoint::SETTINGS['BACKUP_STORAGE'][0]); ?>">
+              <span class="lv-r-desc"><?= lv_e('Must be under /mnt/user/') ?></span>
             </div>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Backup schedule</div>
+          <div class="lv-r-label"><?= lv_e('Backup schedule') ?></div>
           <div class="lv-r-field">
             <select name="BACKUP_SCHEDULE" class="lv-select">
               <?php echo $lv_options('BACKUP_SCHEDULE', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Time of day the backup runs</span>
+            <span class="lv-r-desc"><?= lv_e('Time of day the backup runs') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Backup frequency</div>
+          <div class="lv-r-label"><?= lv_e('Backup frequency') ?></div>
           <div class="lv-r-field">
             <select name="BACKUP_INTERVAL_DAYS" class="lv-select">
               <?php echo $lv_options('BACKUP_INTERVAL_DAYS', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Counted from the last backup in the folder, not from a fixed calendar day</span>
+            <span class="lv-r-desc"><?= lv_e('Counted from the last backup in the folder, not from a fixed calendar day') ?></span>
           </div>
         </div>
       </div>
@@ -584,107 +456,107 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Backup sources</span>
-        <span class="lv-pill">Select logs</span>
+        <span><?= lv_e('Backup sources') ?></span>
+        <span class="lv-pill"><?= lv_e('Select logs') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-sources-wrap">
 
           <div class="lv-sub-card" id="lvBackupSystemCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">System Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('System Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvBackupSystemWrap">
               <div id="lvBackupSystemLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning system logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning system logs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvBackupSystemActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvBackupSystemSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvBackupSystemDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvBackupSystemSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvBackupSystemDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvBackupDockerCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">Docker Containers Log</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('Docker Containers Log') ?></div>
             <div class="lv-sub-card-bd" id="lvBackupDockerWrap">
               <div id="lvBackupDockerLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning Docker containers...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning Docker containers...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvBackupDockerActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvBackupDockerSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvBackupDockerDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvBackupDockerScan" class="lv-scan-btn" title="Scan for containers"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvBackupDockerSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvBackupDockerDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvBackupDockerScan" class="lv-scan-btn" title="<?= lv_e('Scan for containers') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvBackupDockerUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> Docker is not installed or not running.
+                <i class="fa fa-info-circle"></i> <?= lv_e('Docker is not installed or not running.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvBackupVmCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">VM Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('VM Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvBackupVmWrap">
               <div id="lvBackupVmLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning VMs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning VMs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvBackupVmActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvBackupVmSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvBackupVmDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvBackupVmScan" class="lv-scan-btn" title="Scan for VMs"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvBackupVmSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvBackupVmDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvBackupVmScan" class="lv-scan-btn" title="<?= lv_e('Scan for VMs') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvBackupVmUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No VMs found on this system.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No VMs found on this system.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvBackupScriptCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">User Scripts</span>
-              <span class="lv-pill" title="Per-tab enable list">Backup only</span>
+              <span class="lv-sub-card-title"><?= lv_e('User Scripts') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list') ?>"><?= lv_e('Backup only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvBackupScriptWrap">
               <div id="lvBackupScriptLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning User Scripts...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning User Scripts...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Logs appear once a script has run in the background or on a schedule.</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Logs appear once a script has run in the background or on a schedule.') ?></div>
               <div id="lvBackupScriptActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvBackupScriptSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvBackupScriptDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvBackupScriptSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvBackupScriptDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvBackupScriptUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> The User Scripts plugin is not installed.
+                <i class="fa fa-info-circle"></i> <?= lv_e('The User Scripts plugin is not installed.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvBackupCustomCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">Custom Logs</span>
-              <span class="lv-pill" title="Per-tab enable list (Backup only)">Backup only</span>
+              <span class="lv-sub-card-title"><?= lv_e('Custom Logs') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list (Backup only)') ?>"><?= lv_e('Backup only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvBackupCustomWrap">
               <div id="lvBackupCustomLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Loading custom logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Loading custom logs...') ?></div>
               </div>
               <div id="lvBackupCustomActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvBackupCustomSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvBackupCustomDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvBackupCustomSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvBackupCustomDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvBackupCustomEmpty" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No custom log paths defined. Open the "Tool Page" or "Dashboard Widget" tab to add some.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No custom log paths defined. Open the "Tool Page" or "Dashboard Widget" tab to add some.') ?>
               </div>
             </div>
           </div>
 
-          <input type="hidden" name="BACKUP_ENABLED_SYSTEM_LOGS" id="lvBackupEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_SYSTEM_LOGS'] ?? ''); ?>">
-          <input type="hidden" name="BACKUP_ENABLED_DOCKER_CONTAINERS" id="lvBackupEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_DOCKER_CONTAINERS'] ?? ''); ?>">
-          <input type="hidden" name="BACKUP_ENABLED_VMS" id="lvBackupEnabledVms" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_VMS'] ?? ''); ?>">
-          <input type="hidden" name="BACKUP_ENABLED_USER_SCRIPTS" id="lvBackupEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_USER_SCRIPTS'] ?? ''); ?>">
-          <input type="hidden" name="BACKUP_ENABLED_CUSTOM_LOGS" id="lvBackupEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_CUSTOM_LOGS'] ?? ''); ?>">
+          <input type="hidden" name="BACKUP_ENABLED_SYSTEM_LOGS" id="lvBackupEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_SYSTEM_LOGS']); ?>">
+          <input type="hidden" name="BACKUP_ENABLED_DOCKER_CONTAINERS" id="lvBackupEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_DOCKER_CONTAINERS']); ?>">
+          <input type="hidden" name="BACKUP_ENABLED_VMS" id="lvBackupEnabledVms" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_VMS']); ?>">
+          <input type="hidden" name="BACKUP_ENABLED_USER_SCRIPTS" id="lvBackupEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_USER_SCRIPTS']); ?>">
+          <input type="hidden" name="BACKUP_ENABLED_CUSTOM_LOGS" id="lvBackupEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['BACKUP_ENABLED_CUSTOM_LOGS']); ?>">
 
         </div>
       </div>
@@ -692,8 +564,8 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Backup calendar</span>
-        <span class="lv-pill">Download</span>
+        <span><?= lv_e('Backup calendar') ?></span>
+        <span class="lv-pill"><?= lv_e('Download') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
@@ -705,20 +577,20 @@ if (is_readable($_lvVersionFile)) {
               <button type="button" class="lv-action-btn" id="lvCalNext">&#9654;</button>
             </div>
             <div class="lv-cal-grid" id="lvCalGrid">
-              <div class="lv-cal-hd">Mon</div><div class="lv-cal-hd">Tue</div><div class="lv-cal-hd">Wed</div><div class="lv-cal-hd">Thu</div><div class="lv-cal-hd">Fri</div><div class="lv-cal-hd">Sat</div><div class="lv-cal-hd">Sun</div>
+              <div class="lv-cal-hd"><?= lv_e('Mon') ?></div><div class="lv-cal-hd"><?= lv_e('Tue') ?></div><div class="lv-cal-hd"><?= lv_e('Wed') ?></div><div class="lv-cal-hd"><?= lv_e('Thu') ?></div><div class="lv-cal-hd"><?= lv_e('Fri') ?></div><div class="lv-cal-hd"><?= lv_e('Sat') ?></div><div class="lv-cal-hd"><?= lv_e('Sun') ?></div>
             </div>
             <div class="lv-cal-legend">
-              <span><span class="lv-cal-dot lv-cal-dot--avail"></span>Backup available</span>
-              <span><span class="lv-cal-dot lv-cal-dot--today"></span>Today</span>
+              <span><span class="lv-cal-dot lv-cal-dot--avail"></span><?= lv_e('Backup available') ?></span>
+              <span><span class="lv-cal-dot lv-cal-dot--today"></span><?= lv_e('Today') ?></span>
             </div>
             <div id="lvCalDownload" class="lv-cal-dl" style="display:none;">
               <div class="lv-cal-dl-info">
                 <div class="lv-cal-dl-name" id="lvCalDlName"></div>
                 <div class="lv-cal-dl-meta" id="lvCalDlMeta"></div>
               </div>
-              <a id="lvCalDlBtn" class="lv-action-btn lv-cal-dl-btn" href="#" download>Download</a>
+              <a id="lvCalDlBtn" class="lv-action-btn lv-cal-dl-btn" href="#" download><?= lv_e('Download') ?></a>
             </div>
-            <div id="lvCalEmpty" class="lv-sources-loading" style="display:none; margin-top:10px;">No backups found. Enable backups and configure storage to start.</div>
+            <div id="lvCalEmpty" class="lv-sources-loading" style="display:none; margin-top:10px;"><?= lv_e('No backups found. Enable backups and configure storage to start.') ?></div>
           </div>
         </div>
       </div>
@@ -730,25 +602,25 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>General</span>
-        <span class="lv-pill">Alert settings</span>
+        <span><?= lv_e('General') ?></span>
+        <span class="lv-pill"><?= lv_e('Alert settings') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Enable alerts</div>
+          <div class="lv-r-label"><?= lv_e('Enable alerts') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('ALERTS_ENABLED', $cfg, '0'); ?>
-            <span class="lv-r-desc">Scan logs and send Unraid notifications</span>
+            <?php echo $lv_tog('ALERTS_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Scan logs and send Unraid notifications') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Scan interval</div>
+          <div class="lv-r-label"><?= lv_e('Scan interval') ?></div>
           <div class="lv-r-field">
             <select name="ALERTS_INTERVAL" class="lv-select">
               <?php echo $lv_options('ALERTS_INTERVAL', $cfg); ?>
             </select>
-            <span class="lv-r-desc">How often to check for matches</span>
+            <span class="lv-r-desc"><?= lv_e('How often to check for matches') ?></span>
           </div>
         </div>
       </div>
@@ -756,18 +628,18 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Alert rules</span>
-        <span class="lv-pill">Rules editor</span>
+        <span><?= lv_e('Alert rules') ?></span>
+        <span class="lv-pill"><?= lv_e('Rules editor') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-sources-wrap">
           <div id="lvAlertRulesList" class="lv-alert-rules-list">
-            <div class="lv-sources-loading">Loading rules...</div>
+            <div class="lv-sources-loading"><?= lv_e('Loading rules...') ?></div>
           </div>
           <div class="lv-alert-rules-actions">
-            <button type="button" id="lvAlertAddRule" class="lv-action-btn"><i class="fa fa-plus"></i> Add Rule</button>
-            <button type="button" id="lvAlertAddPresets" class="lv-action-btn"><i class="fa fa-magic"></i> Add Common Rules</button>
+            <button type="button" id="lvAlertAddRule" class="lv-action-btn"><i class="fa fa-plus"></i> <?= lv_e('Add Rule') ?></button>
+            <button type="button" id="lvAlertAddPresets" class="lv-action-btn"><i class="fa fa-magic"></i> <?= lv_e('Add Common Rules') ?></button>
           </div>
           <input type="hidden" name="ALERT_RULES_JSON" id="lvAlertRulesJson" value="">
         </div>
@@ -776,18 +648,18 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Alert history</span>
-        <span class="lv-pill">Recent alerts</span>
+        <span><?= lv_e('Alert history') ?></span>
+        <span class="lv-pill"><?= lv_e('Recent alerts') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-sources-wrap">
           <div id="lvAlertHistoryList" class="lv-alert-history-list">
-            <div class="lv-sources-loading">Loading history...</div>
+            <div class="lv-sources-loading"><?= lv_e('Loading history...') ?></div>
           </div>
           <div class="lv-alert-history-actions">
-            <button type="button" id="lvAlertScanNow" class="lv-action-btn lv-action-btn--accent"><i class="fa fa-bolt"></i> Scan now</button>
-            <button type="button" id="lvAlertClearHistory" class="lv-action-btn"><i class="fa fa-trash"></i> Clear History</button>
+            <button type="button" id="lvAlertScanNow" class="lv-action-btn lv-action-btn--accent"><i class="fa fa-bolt"></i> <?= lv_e('Scan now') ?></button>
+            <button type="button" id="lvAlertClearHistory" class="lv-action-btn"><i class="fa fa-trash"></i> <?= lv_e('Clear History') ?></button>
           </div>
         </div>
       </div>
@@ -805,21 +677,27 @@ if (is_readable($_lvVersionFile)) {
               <img src="/plugins/logsviewer/img/avatar.png" alt="Lazaros Chalkidis" class="lv-credits-avatar">
             </div>
             <div class="lv-credits-name">Lazaros Chalkidis</div>
-            <div class="lv-credits-role">Author</div>
+            <div class="lv-credits-role"><?= lv_e('Author') ?></div>
           </div>
 
           <div class="lv-credits-right">
             <div class="lv-credits-title-row">
               <span class="lv-credits-title">Logs Viewer</span>
-              <span class="lv-credits-suite">part of <strong>VIEWERS</strong> Suite</span>
+              <span class="lv-credits-suite"><?= lv_h('part of {name} Suite', ['name' => '<strong>VIEWERS</strong>']) ?></span>
             </div>
-            <div class="lv-credits-desc">Real-time system, Docker and VM log viewer with dashboard widget and alerts.</div>
+            <div class="lv-credits-desc"><?= lv_e('Real-time system, Docker and VM log viewer with dashboard widget and alerts.') ?></div>
             <div class="lv-credits-links">
               <a href="https://github.com/Lazaros-Chalkidis" target="_blank" rel="noopener" class="lv-credits-link">
-                <i class="fa fa-github"></i><span>GitHub Profile</span><i class="fa fa-external-link lv-credits-link-ext"></i>
+                <i class="fa fa-github"></i><span><?= lv_e('GitHub Profile') ?></span><i class="fa fa-external-link lv-credits-link-ext"></i>
               </a>
               <a href="https://github.com/Lazaros-Chalkidis/unraid-logsviewer/issues" target="_blank" rel="noopener" class="lv-credits-link">
-                <i class="fa fa-exclamation-circle"></i><span>Support</span><i class="fa fa-external-link lv-credits-link-ext"></i>
+                <i class="fa fa-exclamation-circle"></i><span><?= lv_e('Support') ?></span><i class="fa fa-external-link lv-credits-link-ext"></i>
+              </a>
+              <a href="https://github.com/Lazaros-Chalkidis/unraid-logsviewer/blob/main/GUIDE.md" target="_blank" rel="noopener" class="lv-credits-link">
+                <i class="fa fa-book"></i><span><?= lv_e('Guide') ?></span><i class="fa fa-external-link lv-credits-link-ext"></i>
+              </a>
+              <a href="https://forums.unraid.net/topic/201165-plugin-logs-viewer/" target="_blank" rel="noopener" class="lv-credits-link">
+                <i class="fa fa-comments"></i><span><?= lv_e('Forum Thread') ?></span><i class="fa fa-external-link lv-credits-link-ext"></i>
               </a>
             </div>
           </div>
@@ -827,9 +705,9 @@ if (is_readable($_lvVersionFile)) {
         <div class="lv-credits-footer">
           <div class="lv-credits-footer-meta">
             <span class="lv-credits-version">v<?= htmlspecialchars($plugin_version) ?></span>
-            <span class="lv-credits-copy">Copyright &copy; 2026 Logs Viewer - Lazaros Chalkidis</span>
+            <span class="lv-credits-copy">Copyright &copy; 2026-27 Logs Viewer - Lazaros Chalkidis</span>
           </div>
-          <button type="button" id="lvCreditsOkBtn" class="lv-credits-ok-btn">OK</button>
+          <button type="button" id="lvCreditsOkBtn" class="lv-credits-ok-btn"><?= lv_e('OK') ?></button>
         </div>
       </div>
     </div>
@@ -840,11 +718,11 @@ if (is_readable($_lvVersionFile)) {
           <div class="lv-reset-icon">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--lv-green)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           </div>
-          <div class="lv-reset-title">Settings reset</div>
-          <div class="lv-reset-msg">All settings have been restored to their default values. Click <span class="lv-reset-accent">Apply</span> to save.</div>
+          <div class="lv-reset-title"><?= lv_e('Settings reset') ?></div>
+          <div class="lv-reset-msg"><?= lv_h('All settings have been restored to their default values. Click {apply} to save.', ['apply' => '<span class="lv-reset-accent">' . lv_e('Apply') . '</span>']) ?></div>
         </div>
         <div class="lv-reset-footer">
-          <button type="button" id="lvResetOkBtn" class="lv-reset-ok-btn">OK</button>
+          <button type="button" id="lvResetOkBtn" class="lv-reset-ok-btn"><?= lv_e('OK') ?></button>
         </div>
       </div>
     </div>
@@ -855,12 +733,12 @@ if (is_readable($_lvVersionFile)) {
           <div class="lv-reset-icon">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           </div>
-          <div class="lv-reset-title">Clear alert history?</div>
-          <div class="lv-reset-msg">This will permanently delete all alert history entries. This action cannot be undone.</div>
+          <div class="lv-reset-title"><?= lv_e('Clear alert history?') ?></div>
+          <div class="lv-reset-msg"><?= lv_e('This will permanently delete all alert history entries. This action cannot be undone.') ?></div>
         </div>
         <div class="lv-reset-footer" style="display:flex; gap:10px; justify-content:center;">
-          <button type="button" id="lvClearHistoryCancelBtn" class="lv-reset-ok-btn lv-reset-ok-btn--cancel">Cancel</button>
-          <button type="button" id="lvClearHistoryConfirmBtn" class="lv-reset-ok-btn lv-reset-ok-btn--danger">Clear</button>
+          <button type="button" id="lvClearHistoryCancelBtn" class="lv-reset-ok-btn lv-reset-ok-btn--cancel"><?= lv_e('Cancel') ?></button>
+          <button type="button" id="lvClearHistoryConfirmBtn" class="lv-reset-ok-btn lv-reset-ok-btn--danger"><?= lv_e('Clear') ?></button>
         </div>
       </div>
     </div>
@@ -875,7 +753,7 @@ if (is_readable($_lvVersionFile)) {
           <div class="lv-reset-msg lv-notice-msg" id="lvNoticeMsg"></div>
         </div>
         <div class="lv-reset-footer">
-          <button type="button" id="lvNoticeOkBtn" class="lv-reset-ok-btn">OK</button>
+          <button type="button" id="lvNoticeOkBtn" class="lv-reset-ok-btn"><?= lv_e('OK') ?></button>
         </div>
       </div>
     </div>
@@ -884,25 +762,25 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Behavior</span>
-        <span class="lv-pill">Safe defaults</span>
+        <span><?= lv_e('Behavior') ?></span>
+        <span class="lv-pill"><?= lv_e('Safe defaults') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Automatic refresh</div>
+          <div class="lv-r-label"><?= lv_e('Automatic refresh') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('REFRESH_ENABLED', $cfg, '1'); ?>
-            <span class="lv-r-desc">Auto-refresh logs without reloading</span>
+            <?php echo $lv_tog('REFRESH_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Auto-refresh logs without reloading') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Refresh interval</div>
+          <div class="lv-r-label"><?= lv_e('Refresh interval') ?></div>
           <div class="lv-r-field">
             <select name="REFRESH_INTERVAL" class="lv-select">
               <?php echo $lv_options('REFRESH_INTERVAL', $cfg); ?>
             </select>
-            <span class="lv-r-desc">How often to poll</span>
+            <span class="lv-r-desc"><?= lv_e('How often to poll') ?></span>
           </div>
         </div>
       </div>
@@ -910,80 +788,80 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Log display</span>
-        <span class="lv-pill">Appearance</span>
+        <span><?= lv_e('Log display') ?></span>
+        <span class="lv-pill"><?= lv_e('Appearance') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Log font size</div>
+          <div class="lv-r-label"><?= lv_e('Log font size') ?></div>
           <div class="lv-r-field">
             <select name="LOG_FONT_SIZE" class="lv-select">
               <?php echo $lv_options('LOG_FONT_SIZE', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Readability adjustment</span>
+            <span class="lv-r-desc"><?= lv_e('Readability adjustment') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Log font family</div>
+          <div class="lv-r-label"><?= lv_e('Log font family') ?></div>
           <div class="lv-r-field">
             <select name="LOG_FONT_FAMILY" class="lv-select">
               <?php echo $lv_options('LOG_FONT_FAMILY', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Web fonts load from Google Fonts. Without internet access the widget falls back to your system monospace.</span>
+            <span class="lv-r-desc"><?= lv_e('Web fonts load from Google Fonts. Without internet access the widget falls back to your system monospace.') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Log background color</div>
+          <div class="lv-r-label"><?= lv_e('Log background color') ?></div>
           <div class="lv-r-field">
             <div class="lv-color-row">
-              <input type="color" id="lvBgColorPicker" value="<?php echo htmlspecialchars($bg_default ?: '#1b1b1b'); ?>">
-              <input type="text" id="lvBgColorHex" value="<?php echo htmlspecialchars($bg_default); ?>" placeholder="#1b1b1b">
+              <input type="color" id="lvBgColorPicker" value="<?php echo htmlspecialchars($bg_default ?: $bg_theme); ?>">
+              <input type="text" id="lvBgColorHex" value="<?php echo htmlspecialchars($bg_default); ?>" placeholder="<?php echo htmlspecialchars($bg_theme); ?>">
               <input type="hidden" name="LOG_BG_COLOR" id="lvBgColorHidden" value="<?php echo htmlspecialchars($bg_default); ?>">
-              <span class="lv-color-preview" id="lvBgPreview">Preview</span>
+              <span class="lv-color-preview" id="lvBgPreview"><?= lv_e('Preview') ?></span>
             </div>
-            <span class="lv-r-desc">Saved as HEX</span>
+            <span class="lv-r-desc"><?= lv_e('Saved as HEX') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Theme preset</div>
+          <div class="lv-r-label"><?= lv_e('Theme preset') ?></div>
           <div class="lv-r-field">
             <select name="THEME_PRESET" class="lv-select">
               <?php echo $lv_options('THEME_PRESET', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Overall look and feel</span>
+            <span class="lv-r-desc"><?= lv_e('Overall look and feel') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Syntax highlighting</div>
+          <div class="lv-r-label"><?= lv_e('Syntax highlighting') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SYNTAX_HIGHLIGHTING', $cfg, '0'); ?>
-            <span class="lv-r-desc">PHP, JSON, YAML, etc.</span>
+            <?php echo $lv_tog('SYNTAX_HIGHLIGHTING', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('PHP, JSON, YAML, etc.') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Syntax engine</div>
+          <div class="lv-r-label"><?= lv_e('Syntax engine') ?></div>
           <div class="lv-r-field">
             <select name="SYNTAX_ENGINE" class="lv-select">
               <?php echo $lv_options('SYNTAX_ENGINE', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Prism is experimental</span>
+            <span class="lv-r-desc"><?= lv_e('Prism is experimental') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Highlight levels</div>
+          <div class="lv-r-label"><?= lv_e('Highlight levels') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('HIGHLIGHT_ENABLED', $cfg, '1'); ?>
-            <span class="lv-r-desc">Colorize error/warning/info keywords</span>
+            <?php echo $lv_tog('HIGHLIGHT_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Colorize error/warning/info keywords') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Highlight mode</div>
+          <div class="lv-r-label"><?= lv_e('Highlight mode') ?></div>
           <div class="lv-r-field">
             <select name="HIGHLIGHT_MODE" class="lv-select">
               <?php echo $lv_options('HIGHLIGHT_MODE', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Full or important levels only</span>
+            <span class="lv-r-desc"><?= lv_e('Full or important levels only') ?></span>
           </div>
         </div>
       </div>
@@ -991,39 +869,39 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Tools</span>
-        <span class="lv-pill">Extra features</span>
+        <span><?= lv_e('Tools') ?></span>
+        <span class="lv-pill"><?= lv_e('Extra features') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Search in log</div>
+          <div class="lv-r-label"><?= lv_e('Search in log') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SEARCH_ENABLED', $cfg, '0'); ?>
-            <span class="lv-r-desc">Find text in current log</span>
+            <?php echo $lv_tog('SEARCH_ENABLED', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Find text in current log') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Highlight search matches</div>
+          <div class="lv-r-label"><?= lv_e('Highlight search matches') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SEARCH_HIGHLIGHT', $cfg, '0'); ?>
-            <span class="lv-r-desc">Best with search enabled</span>
+            <?php echo $lv_tog('SEARCH_HIGHLIGHT', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Best with search enabled') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Export format</div>
+          <div class="lv-r-label"><?= lv_e('Export format') ?></div>
           <div class="lv-r-field">
             <select name="EXPORT_FORMAT" class="lv-select">
               <?php echo $lv_options('EXPORT_FORMAT', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Export current log as file</span>
+            <span class="lv-r-desc"><?= lv_e('Export current log as file') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Timestamp in export</div>
+          <div class="lv-r-label"><?= lv_e('Timestamp in export') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('EXPORT_INCLUDE_TIMESTAMP', $cfg, '1'); ?>
-            <span class="lv-r-desc">Unique filenames with date/time</span>
+            <?php echo $lv_tog('EXPORT_INCLUDE_TIMESTAMP', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Unique filenames with date/time') ?></span>
           </div>
         </div>
       </div>
@@ -1031,44 +909,44 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Layout</span>
-        <span class="lv-pill">Visibility</span>
+        <span><?= lv_e('Layout') ?></span>
+        <span class="lv-pill"><?= lv_e('Visibility') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Show badges</div>
+          <div class="lv-r-label"><?= lv_e('Show badges') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SHOW_BADGES', $cfg, '1', 'Show', 'Hide'); ?>
-            <span class="lv-r-desc">Info/Warning/Error/Critical counters</span>
+            <?php echo $lv_tog('SHOW_BADGES', $cfg, 'Show', 'Hide'); ?>
+            <span class="lv-r-desc"><?= lv_e('Info/Warning/Error/Critical counters') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Show total lines</div>
+          <div class="lv-r-label"><?= lv_e('Show total lines') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SHOW_TOTAL_LINES', $cfg, '1', 'Show', 'Hide'); ?>
-            <span class="lv-r-desc">Total lines indicator</span>
+            <?php echo $lv_tog('SHOW_TOTAL_LINES', $cfg, 'Show', 'Hide'); ?>
+            <span class="lv-r-desc"><?= lv_e('Total lines indicator') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Show timestamp</div>
+          <div class="lv-r-label"><?= lv_e('Show timestamp') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SHOW_TIMESTAMP', $cfg, '1', 'Show', 'Hide'); ?>
-            <span class="lv-r-desc">Last refresh time</span>
+            <?php echo $lv_tog('SHOW_TIMESTAMP', $cfg, 'Show', 'Hide'); ?>
+            <span class="lv-r-desc"><?= lv_e('Last refresh time') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Show filter dropdown</div>
+          <div class="lv-r-label"><?= lv_e('Show filter dropdown') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SHOW_FILTER_DROPDOWN', $cfg, '1', 'Show', 'Hide'); ?>
-            <span class="lv-r-desc">Quick filter selector</span>
+            <?php echo $lv_tog('SHOW_FILTER_DROPDOWN', $cfg, 'Show', 'Hide'); ?>
+            <span class="lv-r-desc"><?= lv_e('Quick filter selector') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Show toast</div>
+          <div class="lv-r-label"><?= lv_e('Show toast') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('SHOW_TOAST', $cfg, '1', 'Show', 'Hide'); ?>
-            <span class="lv-r-desc">Login/status info bar</span>
+            <?php echo $lv_tog('SHOW_TOAST', $cfg, 'Show', 'Hide'); ?>
+            <span class="lv-r-desc"><?= lv_e('Login/status info bar') ?></span>
           </div>
         </div>
       </div>
@@ -1076,25 +954,25 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Autoscroll</span>
-        <span class="lv-pill">Behavior</span>
+        <span><?= lv_e('Autoscroll') ?></span>
+        <span class="lv-pill"><?= lv_e('Behavior') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Autoscroll default</div>
+          <div class="lv-r-label"><?= lv_e('Autoscroll default') ?></div>
           <div class="lv-r-field">
             <select name="AUTO_SCROLL_DEFAULT" class="lv-select">
               <?php echo $lv_options('AUTO_SCROLL_DEFAULT', $cfg); ?>
             </select>
-            <span class="lv-r-desc">Initial state if no saved preference</span>
+            <span class="lv-r-desc"><?= lv_e('Initial state if no saved preference') ?></span>
           </div>
         </div>
         <div class="lv-r">
-          <div class="lv-r-label">Pause on hover</div>
+          <div class="lv-r-label"><?= lv_e('Pause on hover') ?></div>
           <div class="lv-r-field">
-            <?php echo $lv_tog('PAUSE_ON_HOVER', $cfg, '0'); ?>
-            <span class="lv-r-desc">Holds the view still while the pointer is over the log</span>
+            <?php echo $lv_tog('PAUSE_ON_HOVER', $cfg); ?>
+            <span class="lv-r-desc"><?= lv_e('Holds the view still while the pointer is over the log') ?></span>
           </div>
         </div>
       </div>
@@ -1102,18 +980,18 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Performance</span>
-        <span class="lv-pill">Optional</span>
+        <span><?= lv_e('Performance') ?></span>
+        <span class="lv-pill"><?= lv_e('Optional') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-r">
-          <div class="lv-r-label">Show only last N lines</div>
+          <div class="lv-r-label"><?= lv_e('Show only last N lines') ?></div>
           <div class="lv-r-field">
             <select name="TAIL_LINES" class="lv-select">
               <?php echo $lv_options('TAIL_LINES', $cfg); ?>
             </select>
-            <span class="lv-r-warn">With Syntax, logs over 1000 lines may cause delays</span>
+            <span class="lv-r-warn"><?= lv_e('With Syntax, logs over 1000 lines may cause delays') ?></span>
           </div>
         </div>
       </div>
@@ -1121,136 +999,136 @@ if (is_readable($_lvVersionFile)) {
 
     <div class="lv-sec closed">
       <div class="lv-sec-hd" onclick="this.parentElement.classList.toggle('closed')">
-        <span>Log source options</span>
-        <span class="lv-pill">Widget only</span>
+        <span><?= lv_e('Log source options') ?></span>
+        <span class="lv-pill"><?= lv_e('Widget only') ?></span>
         <span class="lv-sec-arrow">&#9650;</span>
       </div>
       <div class="lv-sec-bd">
         <div class="lv-sources-wrap">
 
           <div class="lv-sub-card" id="lvDashSystemCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">System Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('System Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvDashSystemWrap">
               <div id="lvDashSystemLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning system logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning system logs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvDashSystemActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvDashSystemSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvDashSystemDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvDashSystemSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvDashSystemDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvDashDockerCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">Docker Containers Log</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('Docker Containers Log') ?></div>
             <div class="lv-sub-card-bd" id="lvDashDockerWrap">
               <div id="lvDashDockerLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning Docker containers...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning Docker containers...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvDashDockerActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvDashDockerSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvDashDockerDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvDashDockerScan" class="lv-scan-btn" title="Scan for containers"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvDashDockerSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvDashDockerDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvDashDockerScan" class="lv-scan-btn" title="<?= lv_e('Scan for containers') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvDashDockerUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> Docker is not installed or not running.
+                <i class="fa fa-info-circle"></i> <?= lv_e('Docker is not installed or not running.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvDashVmCard">
-            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')">VM Logs</div>
+            <div class="lv-sub-card-hd" onclick="this.parentElement.classList.toggle('collapsed')"><?= lv_e('VM Logs') ?></div>
             <div class="lv-sub-card-bd" id="lvDashVmWrap">
               <div id="lvDashVmLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning VMs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning VMs...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Greyed-out items have no entries (0 B).</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Greyed-out items have no entries (0 B).') ?></div>
               <div id="lvDashVmActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvDashVmSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvDashVmDeselectAll" class="lv-action-btn">Deselect All</button>
-                <button type="button" id="lvDashVmScan" class="lv-scan-btn" title="Scan for VMs"><i class="fa fa-refresh"></i> Scan</button>
+                <button type="button" id="lvDashVmSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvDashVmDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
+                <button type="button" id="lvDashVmScan" class="lv-scan-btn" title="<?= lv_e('Scan for VMs') ?>"><i class="fa fa-refresh"></i> <?= lv_e('Scan') ?></button>
               </div>
               <div id="lvDashVmUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No VMs found on this system.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No VMs found on this system.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvDashScriptCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">User Scripts</span>
-              <span class="lv-pill" title="Per-tab enable list">Widget only</span>
+              <span class="lv-sub-card-title"><?= lv_e('User Scripts') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list') ?>"><?= lv_e('Widget only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvDashScriptWrap">
               <div id="lvDashScriptLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Scanning User Scripts...</div>
+                <div class="lv-sources-loading"><?= lv_e('Scanning User Scripts...') ?></div>
               </div>
-              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> Logs appear once a script has run in the background or on a schedule.</div>
+              <div class="lv-sources-note"><i class="fa fa-info-circle"></i> <?= lv_e('Logs appear once a script has run in the background or on a schedule.') ?></div>
               <div id="lvDashScriptActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvDashScriptSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvDashScriptDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvDashScriptSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvDashScriptDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvDashScriptUnavailable" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> The User Scripts plugin is not installed.
+                <i class="fa fa-info-circle"></i> <?= lv_e('The User Scripts plugin is not installed.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card collapsed" id="lvDashCustomCard">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">Custom Logs</span>
-              <span class="lv-pill" title="Per-tab enable list (Widget only)">Widget only</span>
+              <span class="lv-sub-card-title"><?= lv_e('Custom Logs') ?></span>
+              <span class="lv-pill" title="<?= lv_e('Per-tab enable list (Widget only)') ?>"><?= lv_e('Widget only') ?></span>
             </div>
             <div class="lv-sub-card-bd" id="lvDashCustomWrap">
               <div id="lvDashCustomLogsList" class="lv-sources-list">
-                <div class="lv-sources-loading">Loading custom logs...</div>
+                <div class="lv-sources-loading"><?= lv_e('Loading custom logs...') ?></div>
               </div>
               <div id="lvDashCustomActions" class="lv-source-actions" style="display:none;">
-                <button type="button" id="lvDashCustomSelectAll" class="lv-action-btn">Select All</button>
-                <button type="button" id="lvDashCustomDeselectAll" class="lv-action-btn">Deselect All</button>
+                <button type="button" id="lvDashCustomSelectAll" class="lv-action-btn"><?= lv_e('Select All') ?></button>
+                <button type="button" id="lvDashCustomDeselectAll" class="lv-action-btn"><?= lv_e('Deselect All') ?></button>
               </div>
               <div id="lvDashCustomEmpty" class="lv-source-unavailable" style="display:none;">
-                <i class="fa fa-info-circle"></i> No custom log paths defined. Open the "Custom log paths" sub-card below to add some.
+                <i class="fa fa-info-circle"></i> <?= lv_e('No custom log paths defined. Open the "Custom log paths" sub-card below to add some.') ?>
               </div>
             </div>
           </div>
 
           <div class="lv-sub-card lv-sub-card--custom-paths collapsed">
             <div class="lv-sub-card-hd lv-sub-card-hd--has-pill" onclick="this.parentElement.classList.toggle('collapsed')">
-              <span class="lv-sub-card-title">Custom log paths</span>
-              <span class="lv-pill lv-pill--shared" title="These definitions are shared across all tabs"><i class="fa fa-link"></i> Shared</span>
+              <span class="lv-sub-card-title"><?= lv_e('Custom log paths') ?></span>
+              <span class="lv-pill lv-pill--shared" title="<?= lv_e('These definitions are shared across all tabs') ?>"><i class="fa fa-link"></i> <?= lv_e('Shared') ?></span>
             </div>
             <div class="lv-sub-card-bd">
               <div class="lv-shared-callout">
                 <i class="fa fa-info-circle lv-shared-callout-icon" aria-hidden="true"></i>
                 <div class="lv-shared-callout-body">
-                  <strong>Shared definitions.</strong>
-                  Custom log paths defined here apply across <strong>Tool page</strong>, <strong>Dashboard widget</strong>, <strong>Alerts</strong> and <strong>Backup</strong>.
-                  Adding or removing a path here will reflect in both Tool and Dashboard tabs.
+                  <strong><?= lv_e('Shared definitions.') ?></strong>
+                  <?= lv_h('Custom log paths defined here apply across {strong}Tool page{end}, {strong}Dashboard widget{end}, {strong}Alerts{end} and {strong}Backup{end}.', ['strong' => '<strong>', 'end' => '</strong>']) ?>
+                  <?= lv_e('Adding or removing a path here will reflect in both Tool and Dashboard tabs.') ?>
                 </div>
               </div>
               <p class="lv-sources-note">
-                Allowed prefixes: <code>/var/log/</code>, <code>/mnt/user/</code>, <code>/mnt/cache/</code>.
+                <span><?= lv_h('Allowed prefixes: {prefixes}.', ['prefixes' => '<code>/var/log/</code>, <code>/mnt/user/</code>, <code>/mnt/cache/</code>']) ?></span>
               </p>
               <p class="lv-sources-note">
-                <span>Date placeholders: <code>{YYYY}</code>, <code>{MM}</code> and <code>{DD}</code> are replaced with today's date, e.g. <code>/var/log/hosts/{YYYY}/{MM}/{DD}/nginx/access.log</code>.</span>
+                <span><?= lv_h('Date placeholders: {YYYY}, {MM} and {DD} are replaced with today\'s date, e.g. {example}.', ['YYYY' => '<code>{YYYY}</code>', 'MM' => '<code>{MM}</code>', 'DD' => '<code>{DD}</code>', 'example' => '<code>/var/log/hosts/<wbr>{YYYY}/{MM}/{DD}/<wbr>nginx/access.log</code>']) ?></span>
               </p>
               <div class="lv-custom-paths-list">
 
               </div>
               <div class="lv-source-actions" style="margin-top:8px;">
-                <button type="button" class="lv-action-btn lv-custom-paths-add-btn"><i class="fa fa-plus"></i> Add row</button>
+                <button type="button" class="lv-action-btn lv-custom-paths-add-btn"><i class="fa fa-plus"></i> <?= lv_e('Add row') ?></button>
               </div>
             </div>
           </div>
 
-          <input type="hidden" name="DASH_ENABLED_SYSTEM_LOGS" id="lvDashEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_SYSTEM_LOGS'] ?? $lv_default_system); ?>">
-          <input type="hidden" name="DASH_ENABLED_DOCKER_CONTAINERS" id="lvDashEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_DOCKER_CONTAINERS'] ?? ''); ?>">
-          <input type="hidden" name="DASH_ENABLED_VMS" id="lvDashEnabledVms" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_VMS'] ?? ''); ?>">
-          <input type="hidden" name="DASH_ENABLED_USER_SCRIPTS" id="lvDashEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_USER_SCRIPTS'] ?? ''); ?>">
-          <input type="hidden" name="DASH_ENABLED_CUSTOM_LOGS" id="lvDashEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_CUSTOM_LOGS'] ?? ''); ?>">
+          <input type="hidden" name="DASH_ENABLED_SYSTEM_LOGS" id="lvDashEnabledSystemLogs" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_SYSTEM_LOGS']); ?>">
+          <input type="hidden" name="DASH_ENABLED_DOCKER_CONTAINERS" id="lvDashEnabledDockerContainers" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_DOCKER_CONTAINERS']); ?>">
+          <input type="hidden" name="DASH_ENABLED_VMS" id="lvDashEnabledVms" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_VMS']); ?>">
+          <input type="hidden" name="DASH_ENABLED_USER_SCRIPTS" id="lvDashEnabledUserScripts" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_USER_SCRIPTS']); ?>">
+          <input type="hidden" name="DASH_ENABLED_CUSTOM_LOGS" id="lvDashEnabledCustomLogs" value="<?php echo htmlspecialchars($cfg['DASH_ENABLED_CUSTOM_LOGS']); ?>">
 
         </div>
       </div>
@@ -1269,30 +1147,37 @@ if (is_readable($_lvVersionFile)) {
 
     <input type="hidden" name="lv_active_tab" id="lvActiveTabInput" value="<?php echo htmlspecialchars($active_tab); ?>">
     <div class="lv-footer">
-      <button type="submit" name="#apply" id="lvApplyBtn" value="apply" class="lv-apply-btn"><i class="fa fa-check" aria-hidden="true"></i> <?php echo _('Apply'); ?></button>
-      <input type="button" id="lvResetDefaults" value="<?php echo _('Reset to Defaults'); ?>">
-      <input type="button" value="<?php echo _('Done'); ?>" onclick="done()">
+      <button type="submit" name="#apply" id="lvApplyBtn" value="apply" class="lv-apply-btn"><i class="fa fa-check" aria-hidden="true"></i> <?= lv_button('Apply') ?></button>
+      <input type="button" id="lvResetDefaults" value="<?= lv_button('Reset to Defaults') ?>">
+      <input type="button" value="<?= lv_button('Done') ?>" onclick="done()">
     </div>
 </form>
 
-  <div class="lv-footer-row<?php echo $lv_light_class; ?>">
+  <div class="lv-footer-row<?php echo $lv_light_class; ?>"<?= lv_i18n_lang() ?>>
     <div class="lv-footer-links">
       <a href="https://github.com/Lazaros-Chalkidis/unraid-logsviewer/issues"
          id="lvGithubIssuesLink" class="lv-footer-link"
-         target="_blank" rel="noopener noreferrer">Support</a>
+         target="_blank" rel="noopener noreferrer"><?= lv_e('Support') ?></a>
       <span class="lv-footer-sep" aria-hidden="true"></span>
       <a href="https://github.com/Lazaros-Chalkidis/unraid-logsviewer/blob/main/GUIDE.md"
          id="lvGuideLink" class="lv-footer-link"
-         target="_blank" rel="noopener noreferrer">Guide</a>
+         target="_blank" rel="noopener noreferrer"><?= lv_e('Guide') ?></a>
       <span class="lv-footer-sep" aria-hidden="true"></span>
-      <a href="#" id="lvCreditsLink" class="lv-footer-link">Credits</a>
+      <a href="https://forums.unraid.net/topic/201165-plugin-logs-viewer/"
+         id="lvForumLink" class="lv-footer-link"
+         target="_blank" rel="noopener noreferrer"><?= lv_e('Forum Thread') ?></a>
+      <span class="lv-footer-sep" aria-hidden="true"></span>
+      <a href="#" id="lvCreditsLink" class="lv-footer-link"><?= lv_e('Credits') ?></a>
     </div>
     <div class="lv-version-badge">v<?= htmlspecialchars($plugin_version) ?></div>
   </div>
 
+  <?= lv_i18n_script() ?>
   <script>
     window.lvToken = <?php echo json_encode(LogsViewerEndpoint::generateNonce()); ?>;
-    window.lvDefaultSystemLogs = <?php echo json_encode($lv_default_system); ?>;
+    window.lvDefaults = <?php echo json_encode(array_map(fn($setting) => $setting[0], LogsViewerEndpoint::SETTINGS)); ?>;
+    window.lvAlertLogs = <?php echo json_encode(array_map(fn($log) => $log[0], array_diff_key(LV_SYSTEM_LOGS, ['syslog-previous' => 1]))); ?>;
+    window.lvSaveResult = <?php echo json_encode($lv_save); ?>;
     window.lvUserScripts = <?php
       $_lvUs = [];
       foreach ((array)@glob('/boot/config/plugins/user.scripts/scripts/*/script') as $_lvSf) {
@@ -1308,6 +1193,10 @@ if (is_readable($_lvVersionFile)) {
       var el = document.querySelector('.logsviewer-settings');
       return el && el.classList.contains('lv-light');
     }
+    function _lv_isLightColor(hex) {
+      const [r, g, b] = [1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.18;
+    }
     (function () {
 
       document.addEventListener('change', function(e) {
@@ -1317,23 +1206,9 @@ if (is_readable($_lvVersionFile)) {
         if (!tog) return;
         var txt = tog.parentElement.querySelector('.lv-toggle-txt');
         if (!txt) return;
-        var on = cb.checked;
-        var onLabel = txt.getAttribute('data-on') || (txt.textContent.match(/show|hide/i) ? 'Show' : 'Enabled');
-        var offLabel = txt.getAttribute('data-off') || (onLabel === 'Show' ? 'Hide' : 'Disabled');
-        txt.textContent = on ? onLabel : offLabel;
-        txt.className = 'lv-toggle-txt ' + (on ? 'on' : 'off');
-      });
-
-      document.querySelectorAll('.lv-toggle-txt').forEach(function(txt) {
-        var isOn = txt.classList.contains('on');
-        var text = txt.textContent.trim();
-        if (isOn) {
-          txt.setAttribute('data-on', text);
-          txt.setAttribute('data-off', text === 'Show' ? 'Hide' : text === 'Enabled' ? 'Disabled' : 'Off');
-        } else {
-          txt.setAttribute('data-off', text);
-          txt.setAttribute('data-on', text === 'Hide' ? 'Show' : text === 'Disabled' ? 'Enabled' : 'On');
-        }
+        var state = cb.checked ? 'on' : 'off';
+        txt.textContent = txt.getAttribute('data-' + state);
+        txt.className = 'lv-toggle-txt ' + state;
       });
 
       function normalizeHex(v){
@@ -1358,7 +1233,7 @@ if (is_readable($_lvVersionFile)) {
           picker.value = display; hex.value = display;
           preview.style.background = display;
           preview.style.borderColor = _light ? 'rgba(0,0,0,.14)' : 'rgba(255,255,255,.14)';
-          preview.style.color = _light ? 'rgba(0,0,0,.8)' : 'rgba(255,255,255,.9)';
+          preview.style.color = _lv_isLightColor(display) ? '#000' : '#fff';
           if (userInitiated) {
             hidden.value = display;
             var presetSel = document.querySelector('select[name="THEME_PRESET"]');
@@ -1367,9 +1242,10 @@ if (is_readable($_lvVersionFile)) {
           } else { if (!hidden.value) hidden.value = ''; }
         }
         picker.addEventListener('input', () => applyColor(picker.value, true));
+        hidden.addEventListener('change', () => applyColor(hidden.value, false));
         hex.addEventListener('change', () => { var n = normalizeHex(hex.value); if (n) applyColor(n, true); else hex.value = hidden.value || picker.value || (_lv_isLight() ? '#ffffff' : '#1b1b1b'); });
         hex.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); var n = normalizeHex(hex.value); if (n) applyColor(n, true); else hex.value = hidden.value || picker.value || (_lv_isLight() ? '#ffffff' : '#1b1b1b'); } });
-        applyColor(hidden.value || picker.value || (_lv_isLight() ? '#ffffff' : '#1b1b1b'), false);
+        applyColor(hidden.value, false);
       }
     })();
 
@@ -1414,66 +1290,12 @@ if (is_readable($_lvVersionFile)) {
         fields.forEach(function(el) { if (el.type === 'submit' || el.type === 'button' || !el.getAttribute('name')) return; try { el.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {} });
       }
 
-      const dashDefaults = {
-        REFRESH_ENABLED:'1', REFRESH_INTERVAL:'10', LOG_FONT_SIZE:'1.125rem', LOG_BG_COLOR:'', LOG_FONT_FAMILY:'system',
-        THEME_PRESET:'default', HIGHLIGHT_ENABLED:'1', HIGHLIGHT_MODE:'full', SYNTAX_HIGHLIGHTING:'0', SYNTAX_ENGINE:'hljs',
-        SEARCH_ENABLED:'0', SEARCH_HIGHLIGHT:'0', AUTO_SCROLL_DEFAULT:'1', PAUSE_ON_HOVER:'0', TAIL_LINES:'0',
-        SHOW_BADGES:'1', SHOW_TOTAL_LINES:'1', SHOW_TIMESTAMP:'1', SHOW_FILTER_DROPDOWN:'1', SHOW_TOAST:'1',
-        EXPORT_FORMAT:'log', EXPORT_INCLUDE_TIMESTAMP:'1'
-      };
-      const toolDefaults = {
-
-        TOOL_TAIL_LINES: '0',
-        TOOL_LOG_FONT_SIZE: '1.125rem',
-        TOOL_REFRESH_ENABLED: '1',
-        TOOL_REFRESH_SECS: '5',
-        TOOL_EXPORT_FORMAT: 'txt',
-        TOOL_AUTO_SCROLL: '1',
-        TOOL_PAUSE_ON_HOVER: '1'
-      };
-
-      function resetFieldsFromDefaults(form, defs, colorIds) {
-        Object.keys(defs).forEach(function(fieldName) {
-          var value = defs[fieldName];
-
-          var hiddenEl = form.querySelector('input[type="hidden"][name="' + fieldName + '"]');
-          var cbEl = form.querySelector('input[type="checkbox"][name="' + fieldName + '"]');
-          if (hiddenEl && cbEl) {
-            cbEl.checked = (value === '1');
-
-            var tog = cbEl.closest('.lv-toggle');
-            if (tog) {
-              var txt = tog.parentElement.querySelector('.lv-toggle-txt');
-              if (txt) {
-                var onLabel = txt.getAttribute('data-on') || 'Enabled';
-                var offLabel = txt.getAttribute('data-off') || 'Disabled';
-                txt.textContent = cbEl.checked ? onLabel : offLabel;
-                txt.className = 'lv-toggle-txt ' + (cbEl.checked ? 'on' : 'off');
-              }
-            }
-            return;
-          }
-
-          var select = form.querySelector('select[name="' + fieldName + '"]');
-          if (select) { select.value = value; return; }
-
-          if (hiddenEl) { hiddenEl.value = value; }
+      function resetPanel(panel) {
+        panel.querySelectorAll('[name]').forEach(function(field) {
+          if (!(field.name in window.lvDefaults)) return;
+          if (field.type === 'checkbox') field.checked = window.lvDefaults[field.name] === '1';
+          else if (!field.closest('.lv-toggle')) field.value = window.lvDefaults[field.name];
         });
-
-        if (colorIds) {
-          var cpicker = document.getElementById(colorIds.picker);
-          var chex = document.getElementById(colorIds.hex);
-          var chidden = document.getElementById(colorIds.hidden);
-          var cpreview = document.getElementById(colorIds.preview);
-          if (cpicker && chex && chidden && cpreview) {
-            var _light = _lv_isLight();
-            var defaultColor = colorIds.defaultColor || (_light ? '#ffffff' : '#1b1b1b');
-            cpicker.value = defaultColor; chex.value = defaultColor; chidden.value = '';
-            cpreview.style.background = defaultColor;
-            cpreview.style.borderColor = _light ? 'rgba(0,0,0,.14)' : 'rgba(255,255,255,.14)';
-            cpreview.style.color = _light ? 'rgba(0,0,0,.8)' : 'rgba(255,255,255,.9)';
-          }
-        }
       }
 
       function isToolTabActive() {
@@ -1490,39 +1312,23 @@ if (is_readable($_lvVersionFile)) {
       }
 
       resetBtn.addEventListener('click', function() {
-        var form = document.querySelector('form[name="scriptlogs_settings"]');
-        if (!form) return;
-        if (isAlertsTabActive()) {
-          var cb = form.querySelector('input[type="checkbox"][name="ALERTS_ENABLED"]'); if (cb) cb.checked = false;
-          var sel = form.querySelector('select[name="ALERTS_INTERVAL"]'); if (sel) sel.value = '2';
-          if (typeof _lvAlertRules !== 'undefined') {
-            _lvAlertRules = [];
-            _lvAlertRulesLoaded = true;
-            if (typeof lvRenderAllRules === 'function') lvRenderAllRules();
-            if (typeof lvSerializeRules === 'function') lvSerializeRules();
-          }
-        } else if (isBackupTabActive()) {
-          var cb = form.querySelector('input[type="checkbox"][name="BACKUP_ENABLED"]'); if (cb) cb.checked = false;
-          var ret = form.querySelector('select[name="BACKUP_RETENTION"]'); if (ret) ret.value = '3';
-          var st = form.querySelector('input[name="BACKUP_STORAGE"]'); if (st) st.value = '/mnt/user/appdata/Logs-Viewer-Backup';
-          var sc = form.querySelector('select[name="BACKUP_SCHEDULE"]'); if (sc) sc.value = '23';
-          var bi = form.querySelector('select[name="BACKUP_INTERVAL_DAYS"]'); if (bi) bi.value = '1';
-          try { $('#lvBackupEnabledSystemLogs').val(''); $('#lvBackupEnabledDockerContainers').val(''); $('#lvBackupEnabledVms').val(''); $('#lvBackupEnabledUserScripts').val(''); $('#lvBackupEnabledCustomLogs').val(''); if (typeof lvLoadSourcesScoped === 'function') lvLoadSourcesScoped('Backup'); } catch(_){}
-        } else if (isToolTabActive()) {
-
-          resetFieldsFromDefaults(form, toolDefaults);
-          try { $('#lvToolEnabledSystemLogs').val(window.lvDefaultSystemLogs); $('#lvToolEnabledDockerContainers').val(''); $('#lvToolEnabledVms').val(''); $('#lvToolEnabledUserScripts').val(''); $('#lvToolEnabledCustomLogs').val(''); } catch(_){}
-          if (typeof lvLoadSourcesScoped === 'function') lvLoadSourcesScoped('Tool', function(){ enableApplyAndMarkDirty(form); });
+        var scope = isAlertsTabActive() ? 'Alerts' : isBackupTabActive() ? 'Backup' : isToolTabActive() ? 'Tool' : 'Dash';
+        resetPanel(document.getElementById(scope === 'Dash' ? 'lvDashboardPanel' : 'lv' + scope + 'Panel'));
+        if (scope === 'Alerts') {
+          _lvAlertRules = [];
+          _lvAlertRulesLoaded = true;
+          lvRenderAllRules();
         } else {
-          resetFieldsFromDefaults(form, dashDefaults, { picker:'lvBgColorPicker', hex:'lvBgColorHex', hidden:'lvBgColorHidden', preview:'lvBgPreview' });
-          try { $('#lvDashEnabledSystemLogs').val(window.lvDefaultSystemLogs); $('#lvDashEnabledDockerContainers').val(''); $('#lvDashEnabledVms').val(''); $('#lvDashEnabledUserScripts').val(''); $('#lvDashEnabledCustomLogs').val(''); } catch(_){}
-          if (typeof lvLoadSourcesScoped === 'function') lvLoadSourcesScoped('Dash', function(){ enableApplyAndMarkDirty(form); });
+          lvLoadSourcesScoped(scope, function() { enableApplyAndMarkDirty(lvForm); });
         }
-        try {
-          if (isToolTabActive()) { localStorage.removeItem('logsviewer_panel_height_tool'); localStorage.removeItem('logsviewer_autoscroll_tool'); localStorage.removeItem('logsviewer_syntax_v4_tool'); localStorage.setItem('logsviewer_panel_height_reset_tool','1'); }
-          else if (!isBackupTabActive() && !isAlertsTabActive()) { localStorage.removeItem('logsviewer_panel_height_dash'); localStorage.removeItem('logsviewer_autoscroll_dash'); localStorage.removeItem('logsviewer_syntax_v4_dash'); localStorage.setItem('logsviewer_panel_height_reset_dash','1'); }
-        } catch(_){}
-        enableApplyAndMarkDirty(form);
+        if (scope === 'Dash' || scope === 'Tool') {
+          var where = scope.toLowerCase();
+          try {
+            ['panel_height_', 'autoscroll_', 'syntax_v4_'].forEach(function(key) { localStorage.removeItem('logsviewer_' + key + where); });
+            localStorage.setItem('logsviewer_panel_height_reset_' + where, '1');
+          } catch (_) {}
+        }
+        enableApplyAndMarkDirty(lvForm);
         lvShowResetModal();
       });
 
@@ -1550,7 +1356,7 @@ if (is_readable($_lvVersionFile)) {
           if (which === 'dash' && !dashPanel._sourcesLoaded) { dashPanel._sourcesLoaded = true; lvLoadSourcesScoped('Dash', null, dashPanel); }
           if (which === 'tool' && !toolPanel._sourcesLoaded) { toolPanel._sourcesLoaded = true; lvLoadSourcesScoped('Tool', null, toolPanel); }
 
-          if ((which === 'tool' || which === 'dash') && typeof lvRenderCustomPaths === 'function') { lvRenderCustomPaths(); }
+          if ((which === 'tool' || which === 'dash') && _lvCustomPathsLoaded) { lvRenderCustomPaths(); }
           if (which === 'backup' && backupPanel && !backupPanel._sourcesLoaded) { backupPanel._sourcesLoaded = true; lvLoadSourcesScoped('Backup', null, backupPanel); lvLoadBackupCalendar(); }
           if (which === 'alerts' && alertsPanel && !alertsPanel._loaded) { alertsPanel._loaded = true; lvLoadAlertRules(); lvLoadAlertHistory(); }
           try { sessionStorage.setItem('logsviewer_active_tab', which); } catch(e) {}
@@ -1612,13 +1418,13 @@ if (is_readable($_lvVersionFile)) {
 
           var bad = lvFindBadCustomPath();
           if (bad) {
-            lvNotice('Not saved', bad.message, function() { lvFocusCustomPath(bad.index, bad.field); });
+            lvNotice(LVI18n.t('Not saved'), bad.message, function() { lvFocusCustomPath(bad.index, bad.field); });
             return;
           }
 
           var storage = document.getElementById('lvBackupStorage');
           if (storage.value !== storage.defaultValue && !validBackupPath(storage.value)) {
-            lvNotice('Not saved', 'The backup storage location is not valid. It must be a folder under /mnt/user/. Folder names cannot be "." or "..", start or end with a space, or contain a comma, a double quote, <, >, a backslash, ${ or an HTML entity such as &amp;.', function() {
+            lvNotice(LVI18n.t('Not saved'), LVI18n.t('The backup storage location is not valid. It must be a folder under /mnt/user/. Folder names cannot be "." or "..", start or end with a space, or contain a comma, a double quote, <, >, a backslash, ${ or an HTML entity such as &amp;.'), function() {
               if (!isBackupTabActive()) document.getElementById('lvTabBackup').click();
               storage.closest('.lv-sec').classList.remove('closed');
               storage.focus();
@@ -1627,76 +1433,62 @@ if (is_readable($_lvVersionFile)) {
           }
 
           setBusy(true);
-          lvFindBadRegex(function(row) {
-            if (!row) return sendForm();
-            setBusy(false);
-            lvNotice('Not saved', 'The regex in alert rule "' + lvShort(row.querySelector('.lv-alert-rule-name').value.trim() || 'Unnamed') +
-                     '" is not valid or is longer than 500 characters. Fix the pattern or untick Regex.', function() {
-              if (!isAlertsTabActive()) document.getElementById('lvTabAlerts').click();
-              row.querySelector('.lv-alert-rule-pattern').focus();
-            });
-          });
+          sendForm();
         }
 
+        var applyHtml = applyBtn.innerHTML;
         function setBusy(busy) {
           applyBtn.disabled = busy;
           applyBtn.classList.toggle('disabled', busy);
-          applyBtn.innerHTML = busy
-            ? '<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> Saving\u2026'
-            : '<i class="fa fa-check" aria-hidden="true"></i> Apply';
+          applyBtn.innerHTML = busy ? '<i class="fa fa-spinner fa-spin" aria-hidden="true"></i> ' + LVI18n.e('Saving\u2026') : applyHtml;
           if (!busy) lvApplyState();
         }
 
         function sendForm() {
-          var params = (window.jQuery ? window.jQuery(form).serialize() : '');
-          if (!params) {
+          var rules = $('#lvAlertRulesList .lv-alert-rule').get();
+          $.ajax({
+            url:     window.location.pathname,
+            method:  'POST',
+            data:    $(form).serialize() + '&%23apply=apply',
+            timeout: 20000,
+            success: function(html) {
+              var answer = /window\.lvSaveResult = (.*);/.exec(html);
+              var result = (answer && JSON.parse(answer[1])) || { error: 'lost' };
+              if (result.error !== null) return onRefused(result.error, rules[result.rule]);
 
-            try {
-              var fd = new FormData(form);
-              var parts = [];
-              fd.forEach(function(v, k) { parts.push(encodeURIComponent(k) + '=' + encodeURIComponent(v)); });
-              params = parts.join('&');
-            } catch(_) {}
-          }
-          params += '&%23apply=apply';
+              var hash = '';
+              try {
+                var tab = sessionStorage.getItem('logsviewer_active_tab') || '';
+                if (tab) hash = '#' + tab;
+              } catch(_) {}
+              window.location.href = window.location.href.split('#')[0] + hash;
+              window.location.reload();
+            },
+            error: function(xhr) { onError(xhr && xhr.status); }
+          });
+        }
 
-          if (!window.jQuery) {
-
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', window.location.pathname, true);
-            xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
-            xhr.timeout = 20000;
-            xhr.onload = function() {
-              if (xhr.status >= 200 && xhr.status < 400) { window.location.reload(); }
-              else { onError(xhr.status); }
-            };
-            xhr.onerror = function() { onError(0); };
-            xhr.ontimeout = function() { onError('timeout'); };
-            xhr.send(params);
-          } else {
-            window.jQuery.ajax({
-              url:     window.location.pathname,
-              method:  'POST',
-              data:    params,
-              timeout: 20000,
-              success: function() {
-
-                var hash = '';
-                try {
-                  var tab = sessionStorage.getItem('logsviewer_active_tab') || '';
-                  if (tab) hash = '#' + tab;
-                } catch(_) {}
-                window.location.href = window.location.href.split('#')[0] + hash;
-                window.location.reload();
-              },
-              error: function(xhr) { onError(xhr && xhr.status); }
+        function onRefused(error, row) {
+          setBusy(false);
+          if (error === 'regex') {
+            var name = lvShort(row.querySelector('.lv-alert-rule-name').value.trim() || LVI18n.t('Unnamed'));
+            lvNotice(LVI18n.t('Not saved'), LVI18n.t('The regex in alert rule "{name}" is not valid or is longer than 500 characters. Fix the pattern or untick Regex.', { name: name }), function() {
+              if (!isAlertsTabActive()) document.getElementById('lvTabAlerts').click();
+              row.querySelector('.lv-alert-rule-pattern').focus();
             });
+          } else if (error === 'write') {
+            lvNotice(LVI18n.t('Not saved'), LVI18n.t('The settings could not be written to the flash drive, so nothing was changed. The drive may be full or read-only. What you changed is still on this page: check the drive, then press Apply again.'));
+          } else if (error === 'schedule') {
+            lvNotice(LVI18n.t('Saved, but not scheduled'), LVI18n.t('The settings are saved, but Unraid did not reload its schedule, so backups and alerts still run at their old times. Press Apply again to retry.'));
+          } else {
+            lvNotice(LVI18n.t('Not saved'), LVI18n.t('The server did not confirm the save. If you have been logged out, log in again in another tab, then press Apply here. If the server has restarted since you opened this page, reload the page and make the change again.'));
           }
         }
 
         function onError(status) {
+          if (status === 403) return onRefused('lost');
           setBusy(false);
-          lvNotice('Not saved', 'Save failed' + (status ? ' (HTTP ' + status + ')' : '') + '. Please try again.');
+          lvNotice(LVI18n.t('Not saved'), status ? LVI18n.t('Save failed (HTTP {status}). Please try again.', { status: status }) : LVI18n.t('Save failed. Please try again.'));
         }
 
         applyBtn.addEventListener('click', ajaxSubmitForm);
@@ -1732,7 +1524,7 @@ if (is_readable($_lvVersionFile)) {
       }
 
       function lvFailReason(xhr, textStatus) {
-        return (textStatus === 'timeout') ? 'timed out' : (xhr && xhr.status ? 'HTTP ' + xhr.status : 'no response');
+        return (textStatus === 'timeout') ? LVI18n.t('timed out') : (xhr && xhr.status ? 'HTTP ' + xhr.status : LVI18n.t('no response'));
       }
 
       function lvFormatSize(bytes) {
@@ -1741,7 +1533,8 @@ if (is_readable($_lvVersionFile)) {
         if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
         return (bytes / 1048576).toFixed(1) + ' MB';
       }
-      var _lvUnsupportedHtml = '<span class="lv-source-status" title="Logs Viewer cannot save this name. Rename it to tick it."><span class="lv-status-dot stopped"></span>unsupported name</span>';
+      var _lvUnsupportedHtml = '<span class="lv-source-status" title="' + LVI18n.e('Logs Viewer cannot save this name. Rename it to tick it.') + '"><span class="lv-status-dot stopped"></span>' + LVI18n.e('unsupported name') + '</span>';
+      var _lvMissingHtml = '<span class="lv-source-status"><span class="lv-status-dot stopped"></span>' + LVI18n.e('not found') + '</span>';
 
       function lvRenderSourceRow(key, name, extraInfo, size, checked, disabled, statusHtml) {
         var off = disabled && !checked;
@@ -1766,6 +1559,12 @@ if (is_readable($_lvVersionFile)) {
         (csv || '').split(',').map(function(x){ return (x||'').trim(); }).filter(Boolean).forEach(function(k){ set[k]=true; });
         return set;
       }
+      function lvMissingRows(saved, listed) {
+        listed.forEach(function(key) { delete saved[key]; });
+        return Object.keys(saved).map(function(key) {
+          return lvRenderSourceRow(key, key.replace(/^script:/, ''), '', 0, true, false, _lvMissingHtml);
+        }).join('');
+      }
       function lvSyncScopedInputs(scope) {
         [['System', 'SystemLogs'], ['Docker', 'DockerContainers'], ['Vm', 'Vms'], ['Script', 'UserScripts'], ['Custom', 'CustomLogs']].forEach(function(c) {
           var $list = $('#lv' + scope + c[0] + 'LogsList');
@@ -1780,7 +1579,6 @@ if (is_readable($_lvVersionFile)) {
         var dkSet     = lvCsvToSet($('#lv' + scope + 'EnabledDockerContainers').val());
         var vmSet     = lvCsvToSet($('#lv' + scope + 'EnabledVms').val());
         var scriptSet = lvCsvToSet($('#lv' + scope + 'EnabledUserScripts').val());
-        var customSet = lvCsvToSet($('#lv' + scope + 'EnabledCustomLogs').val());
         lvApi({
           data: { action: 'discover_sources' },
           timeout: 30000,
@@ -1794,23 +1592,22 @@ if (is_readable($_lvVersionFile)) {
                 sysHtml += lvRenderSourceRow(s.key, s.name, s.path, s.size, checked, (!s.exists || isZero), '');
               });
             }
-            $('#lv' + scope + 'SystemLogsList').html(sysHtml || '<div class="lv-sources-loading">No system logs found.</div>').data('lvListed', !!sysHtml);
+            $('#lv' + scope + 'SystemLogsList').html(sysHtml || '<div class="lv-sources-loading">' + LVI18n.e('No system logs found.') + '</div>').data('lvListed', !!sysHtml);
             if (sysHtml) $('#lv' + scope + 'SystemActions').css('display','flex');
 
             if (data.docker && data.docker.available) {
               var dkHtml = '';
-              if (data.docker.sources.length > 0) {
-                data.docker.sources.forEach(function(c){
-                  var dotClass = (c.status === 'running') ? 'running' : (c.status === 'exited' ? 'exited' : 'stopped');
-                  var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + dotClass + '"></span>' + lvEscAttr(c.status) + '</span>';
-                  var checked = !!dkSet[c.name];
-                  var isZero = (parseInt(c.log_size, 10) || 0) === 0;
-                  var ok = c.supported !== false;
-                  dkHtml += lvRenderSourceRow(c.name, c.name, '', c.log_size, checked && ok, isZero || !ok, ok ? statusHtml : _lvUnsupportedHtml);
-                });
-              } else { dkHtml = '<div class="lv-sources-loading">No Docker containers found.</div>'; }
+              data.docker.sources.forEach(function(c){
+                var dotClass = (c.status === 'running') ? 'running' : (c.status === 'exited' ? 'exited' : 'stopped');
+                var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + dotClass + '"></span>' + LVI18n.e(c.status) + '</span>';
+                var checked = !!dkSet[c.name];
+                var isZero = (parseInt(c.log_size, 10) || 0) === 0;
+                var ok = c.supported !== false;
+                dkHtml += lvRenderSourceRow(c.name, c.name, '', c.log_size, checked && ok, isZero || !ok, ok ? statusHtml : _lvUnsupportedHtml);
+              });
+              dkHtml += lvMissingRows(dkSet, data.docker.sources.map(function(c) { return c.name; }));
               $('#lv' + scope + 'DockerActions').css('display','flex');
-              $('#lv' + scope + 'DockerLogsList').html(dkHtml).data('lvListed', true);
+              $('#lv' + scope + 'DockerLogsList').html(dkHtml || '<div class="lv-sources-loading">' + LVI18n.e('No Docker containers found.') + '</div>').data('lvListed', true);
               $('#lv' + scope + 'DockerUnavailable').hide();
             } else {
               $('#lv' + scope + 'DockerLogsList').empty().data('lvListed', false);
@@ -1820,46 +1617,41 @@ if (is_readable($_lvVersionFile)) {
 
             if (data.vm && data.vm.available) {
               var vmHtml = '';
-              if (data.vm.sources.length > 0) {
-                $('#lv' + scope + 'VmUnavailable').hide();
-                data.vm.sources.forEach(function(v) {
-                  var dotClass = (v.status === 'running') ? 'running' : 'shut';
-                  var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + dotClass + '"></span>' + lvEscAttr(v.status) + '</span>';
-                  var checked = !!vmSet[v.name];
-                  var isZero = (parseInt(v.log_size, 10) || 0) === 0;
-                  var ok = v.supported !== false;
-                  vmHtml += lvRenderSourceRow(v.name, v.name, v.log_path, v.log_size, checked && ok, isZero || !ok, ok ? statusHtml : _lvUnsupportedHtml);
-                });
-              } else { $('#lv' + scope + 'VmUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> No VMs found on this system.').show(); }
+              data.vm.sources.forEach(function(v) {
+                var dotClass = (v.status === 'running') ? 'running' : 'shut';
+                var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + dotClass + '"></span>' + LVI18n.e(v.status) + '</span>';
+                var checked = !!vmSet[v.name];
+                var isZero = (parseInt(v.log_size, 10) || 0) === 0;
+                var ok = v.supported !== false;
+                vmHtml += lvRenderSourceRow(v.name, v.name, v.log_path, v.log_size, checked && ok, isZero || !ok, ok ? statusHtml : _lvUnsupportedHtml);
+              });
+              vmHtml += lvMissingRows(vmSet, data.vm.sources.map(function(v) { return v.name; }));
+              $('#lv' + scope + 'VmUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> ' + LVI18n.e('No VMs found on this system.')).toggle(!vmHtml);
               $('#lv' + scope + 'VmLogsList').html(vmHtml).data('lvListed', true);
               $('#lv' + scope + 'VmActions').css('display','flex');
             } else {
               $('#lv' + scope + 'VmLogsList').empty().data('lvListed', false);
-              $('#lv' + scope + 'VmUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> The VM service is not running.').show();
+              $('#lv' + scope + 'VmUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> ' + LVI18n.e('The VM service is not running.')).show();
             }
 
             if (data.script && data.script.available) {
               var scriptHtml = '';
-              if (data.script.sources.length > 0) {
-                $('#lv' + scope + 'ScriptUnavailable').hide();
-                data.script.sources.forEach(function(sc) {
-                  var live = (sc.status === 'running' || sc.status === 'foreground');
-                  var label = (sc.status === 'foreground') ? 'running (foreground)' : sc.status;
-                  var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + (live ? 'running' : 'shut') + '"></span>' + lvEscAttr(label) + '</span>';
-                  if (!live && !sc.exists) statusHtml = '<span class="lv-source-status"><span class="lv-status-dot stopped"></span>no log yet</span>';
-                  var checked = !!scriptSet[sc.key];
-                  var ok = sc.supported !== false;
-                  scriptHtml += lvRenderSourceRow(sc.key, sc.name, sc.path, sc.size, checked && ok, !ok, ok ? statusHtml : _lvUnsupportedHtml);
-                });
-                $('#lv' + scope + 'ScriptActions').css('display','flex');
-              } else {
-                $('#lv' + scope + 'ScriptUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> No user scripts found.').show();
-                $('#lv' + scope + 'ScriptActions').hide();
-              }
+              data.script.sources.forEach(function(sc) {
+                var live = (sc.status === 'running' || sc.status === 'foreground');
+                var label = LVI18n.e((sc.status === 'foreground') ? 'running (foreground)' : sc.status);
+                var statusHtml = '<span class="lv-source-status"><span class="lv-status-dot ' + (live ? 'running' : 'shut') + '"></span>' + label + '</span>';
+                if (!live && !sc.exists) statusHtml = '<span class="lv-source-status"><span class="lv-status-dot stopped"></span>' + LVI18n.e('no log yet') + '</span>';
+                var checked = !!scriptSet[sc.key];
+                var ok = sc.supported !== false;
+                scriptHtml += lvRenderSourceRow(sc.key, sc.name, sc.path, sc.size, checked && ok, !ok, ok ? statusHtml : _lvUnsupportedHtml);
+              });
+              scriptHtml += lvMissingRows(scriptSet, data.script.sources.map(function(sc) { return sc.key; }));
+              $('#lv' + scope + 'ScriptUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> ' + LVI18n.e('No user scripts found.')).toggle(!scriptHtml);
+              $('#lv' + scope + 'ScriptActions').css('display', scriptHtml ? 'flex' : 'none');
               $('#lv' + scope + 'ScriptLogsList').html(scriptHtml).data('lvListed', true);
             } else {
               $('#lv' + scope + 'ScriptLogsList').empty().data('lvListed', false);
-              $('#lv' + scope + 'ScriptUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> The User Scripts plugin is not installed.').show();
+              $('#lv' + scope + 'ScriptUnavailable').html('<i class="fa fa-info-circle" aria-hidden="true"></i> ' + LVI18n.e('The User Scripts plugin is not installed.')).show();
               $('#lv' + scope + 'ScriptActions').hide();
             }
 
@@ -1879,8 +1671,8 @@ if (is_readable($_lvVersionFile)) {
           },
           error: function(xhr, textStatus) {
             if (panel) panel._sourcesLoaded = false;
-            var msg = '<div class="lv-sources-loading" style="color:#e74c3c;">Could not load sources (' + lvFailReason(xhr, textStatus) +
-                      '). <a href="#" class="lv-sources-retry" data-scope="' + scope + '">Retry</a></div>';
+            var msg = '<div class="lv-sources-loading lv-sources-failed">' + LVI18n.e('Could not load sources ({reason}).', { reason: lvFailReason(xhr, textStatus) }) +
+                      ' <a href="#" class="lv-sources-retry" data-scope="' + scope + '">' + LVI18n.e('Retry') + '</a></div>';
             $('#lv' + scope + 'SystemLogsList').html(msg).data('lvListed', false);
             $('#lv' + scope + 'DockerLogsList').empty().data('lvListed', false);
             $('#lv' + scope + 'VmLogsList').empty().data('lvListed', false);
@@ -1895,7 +1687,7 @@ if (is_readable($_lvVersionFile)) {
         var scope = String($(this).data('scope') || '');
         if (!scope) return;
         var panels = { Dash: 'lvDashboardPanel', Tool: 'lvToolPanel', Backup: 'lvBackupPanel' };
-        $(this).closest('.lv-sources-loading').text('Loading\u2026').css('color', '');
+        $(this).closest('.lv-sources-loading').text(LVI18n.t('Loading\u2026')).removeClass('lv-sources-failed');
         lvLoadSourcesScoped(scope, null, document.getElementById(panels[scope] || ''));
       });
 
@@ -1966,7 +1758,7 @@ if (is_readable($_lvVersionFile)) {
             }
           },
           error: function() {
-            $('#lvCalEmpty').text('Failed to load backups.').show();
+            $('#lvCalEmpty').text(LVI18n.t('Failed to load backups.')).show();
           }
         });
       }
@@ -1977,7 +1769,7 @@ if (is_readable($_lvVersionFile)) {
         if (!grid || !monthLabel) return;
 
         var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-        monthLabel.textContent = months[_lvCalMonth] + ' ' + _lvCalYear;
+        monthLabel.textContent = LVI18n.t('{month} {year}', { month: LVI18n.t(months[_lvCalMonth]), year: _lvCalYear });
 
         while (grid.children.length > 7) grid.removeChild(grid.lastChild);
 
@@ -2032,12 +1824,12 @@ if (is_readable($_lvVersionFile)) {
 
         dlName.textContent = 'logsviewer-' + backup.date + '.zip';
         var parts = [];
-        if (backup.contents.system > 0) parts.push('System (' + backup.contents.system + ')');
-        if (backup.contents.docker > 0) parts.push('Docker (' + backup.contents.docker + ')');
-        if (backup.contents.vms > 0) parts.push('VMs (' + backup.contents.vms + ')');
-        if (backup.contents.scripts > 0) parts.push('User Scripts (' + backup.contents.scripts + ')');
-        if (backup.contents.custom > 0) parts.push('Custom (' + backup.contents.custom + ')');
-        dlMeta.textContent = (parts.length ? parts.join(' + ') : 'Empty') + '  ' + lvFormatSize(backup.size);
+        if (backup.contents.system > 0) parts.push(LVI18n.t('System') + ' (' + backup.contents.system + ')');
+        if (backup.contents.docker > 0) parts.push(LVI18n.t('Docker') + ' (' + backup.contents.docker + ')');
+        if (backup.contents.vms > 0) parts.push(LVI18n.t('VMs') + ' (' + backup.contents.vms + ')');
+        if (backup.contents.scripts > 0) parts.push(LVI18n.t('User Scripts') + ' (' + backup.contents.scripts + ')');
+        if (backup.contents.custom > 0) parts.push(LVI18n.t('Custom') + ' (' + backup.contents.custom + ')');
+        dlMeta.textContent = (parts.length ? parts.join(' + ') : LVI18n.t('Empty')) + '  ' + lvFormatSize(backup.size);
 
         dlBtn.href = '/plugins/logsviewer/include/logsviewer_api.php?action=download_backup&date=' + encodeURIComponent(backup.date) + '&_lvt=' + encodeURIComponent(window.lvToken || '');
         dlPanel.style.display = 'flex';
@@ -2092,11 +1884,11 @@ if (is_readable($_lvVersionFile)) {
       }
 
       var LV_CUSTOM_PATH_ERRORS = {
-        path:      'Path must start with /var/log/, /mnt/user/, or /mnt/cache/',
-        latin:     'The label needs at least one Latin letter or digit.',
-        duplicate: 'Another custom log already has this label. Labels are compared by their Latin letters and digits only, ignoring capitals.',
-        nolabel:   'Add a label, or remove the row.',
-        nopath:    'Add a path, or remove the row.'
+        path:      LVI18n.t('Path must start with /var/log/, /mnt/user/, or /mnt/cache/'),
+        latin:     LVI18n.t('The label needs at least one Latin letter or digit.'),
+        duplicate: LVI18n.t('Another custom log already has this label. Labels are compared by their Latin letters and digits only, ignoring capitals.'),
+        nolabel:   LVI18n.t('Add a label, or remove the row.'),
+        nopath:    LVI18n.t('Add a path, or remove the row.')
       };
 
       function lvCustomPathProblem(index) {
@@ -2125,8 +1917,8 @@ if (is_readable($_lvVersionFile)) {
             index:   i,
             field:   (problem === 'path' || problem === 'nopath') ? 'path' : 'label',
             message: (problem === 'path')
-              ? 'A custom log path is not valid. It must start with /var/log/, /mnt/user/ or /mnt/cache/ and cannot contain "..".'
-              : 'Custom log "' + lvShort(name) + '": ' + LV_CUSTOM_PATH_ERRORS[problem]
+              ? LVI18n.t('A custom log path is not valid. It must start with /var/log/, /mnt/user/ or /mnt/cache/ and cannot contain "..".')
+              : LVI18n.t('Custom log "{name}": {problem}', { name: lvShort(name), problem: LV_CUSTOM_PATH_ERRORS[problem] })
           };
         }
         return null;
@@ -2156,16 +1948,16 @@ if (is_readable($_lvVersionFile)) {
         var label = (entry && entry.label) ? entry.label : '';
         var path  = lvNormalizeCustomPath(entry && entry.path ? entry.path : '');
         return '<div class="lv-custom-paths-row" data-index="' + index + '">' +
-          '<input type="text" class="lv-custom-paths-label" placeholder="Label (e.g. Audit Log)" value="' + lvEscAttr(label) + '">' +
+          '<input type="text" class="lv-custom-paths-label" placeholder="' + LVI18n.e('Label (e.g. Audit Log)') + '" value="' + lvEscAttr(label) + '">' +
           '<input type="text" class="lv-custom-paths-path"  placeholder="/var/log/your-file.log"  value="' + lvEscAttr(path)  + '">' +
-          '<button type="button" class="lv-action-btn lv-custom-paths-remove" title="Remove"><i class="fa fa-trash"></i></button>' +
+          '<button type="button" class="lv-action-btn lv-custom-paths-remove" title="' + LVI18n.e('Remove') + '"><i class="fa fa-trash"></i></button>' +
         '</div>';
       }
 
       function lvRenderCustomPaths() {
         var html = '';
         if (!_lvCustomPaths.length) {
-          html = '<div class="lv-sources-loading">No custom paths defined. Click "Add row" to create one.</div>';
+          html = '<div class="lv-sources-loading">' + LVI18n.e('No custom paths defined. Click "Add row" to create one.') + '</div>';
         } else {
           _lvCustomPaths.forEach(function(e, i) { html += lvRenderCustomPathRow(e, i); });
         }
@@ -2208,9 +2000,8 @@ if (is_readable($_lvVersionFile)) {
           var info    = (_lvCustomSourceInfo && _lvCustomSourceInfo[d.key]) || null;
           var size    = info ? (parseInt(info.size, 10) || 0) : 0;
           var missing = info && !info.exists;
-          var status  = missing ? '<span class="lv-source-status"><span class="lv-status-dot stopped"></span>not found</span>' : '';
 
-          html += lvRenderSourceRow(d.key, d.name, d.path, size, checked, false, status);
+          html += lvRenderSourceRow(d.key, d.name, d.path, size, checked, false, missing ? _lvMissingHtml : '');
         });
         $list.html(html);
         $actions.css('display', 'flex');
@@ -2358,7 +2149,7 @@ if (is_readable($_lvVersionFile)) {
       ];
 
       function lvBuildMitrePickerOptions() {
-        var html = '<option value="">+ Add MITRE technique...</option>';
+        var html = '<option value="">' + LVI18n.e('+ Add MITRE technique...') + '</option>';
         _lvMitreTechniques.forEach(function(group) {
           html += '<optgroup label="' + lvEscAttr(group.tactic) + '">';
           group.items.forEach(function(t) {
@@ -2389,79 +2180,75 @@ if (is_readable($_lvVersionFile)) {
 
       function lvRenderAlertRule(rule, index) {
         var sevOpts = ['info','warning','critical'].map(function(s) {
-          return '<option value="' + s + '"' + (rule.severity === s ? ' selected' : '') + '>' + s.charAt(0).toUpperCase() + s.slice(1) + '</option>';
+          var name = LVI18n.e(s);
+          return '<option value="' + s + '"' + (rule.severity === s ? ' selected' : '') + '>' + name.charAt(0).toUpperCase() + name.slice(1) + '</option>';
         }).join('');
         var cdOpts = _lvCooldownOptions.map(function(o) {
-          return '<option value="' + o.value + '"' + (String(rule.cooldown) === o.value ? ' selected' : '') + '>' + o.label + '</option>';
+          return '<option value="' + o.value + '"' + (String(rule.cooldown) === o.value ? ' selected' : '') + '>' + LVI18n.e(o.label) + '</option>';
         }).join('');
         var checked = (rule.enabled !== false) ? ' checked' : '';
         var regexChecked = rule.is_regex ? ' checked' : '';
         var tagsStr = Array.isArray(rule.tags) ? rule.tags.join(', ') : '';
         var showNew = !lvIsTagsBadgeDismissed();
-        var newBadge = showNew ? '<span class="lv-tags-new-badge">NEW</span>' : '';
+        var newBadge = showNew ? '<span class="lv-tags-new-badge">' + LVI18n.e('NEW') + '</span>' : '';
 
         return '<div class="lv-alert-rule" data-index="' + index + '">' +
           '<div class="lv-alert-rule-hd">' +
-            '<input type="checkbox" class="lv-source-check lv-alert-rule-enabled" title="Enable/Disable"' + checked + '>' +
-            '<input type="text" class="lv-alert-rule-name" value="' + lvEscAttr(rule.name) + '" placeholder="Rule name">' +
-            '<button type="button" class="lv-action-btn lv-alert-rule-remove" title="Remove rule"><i class="fa fa-trash"></i></button>' +
+            '<input type="checkbox" class="lv-source-check lv-alert-rule-enabled" title="' + LVI18n.e('Enable/Disable') + '"' + checked + '>' +
+            '<input type="text" class="lv-alert-rule-name" value="' + lvEscAttr(rule.name) + '" placeholder="' + LVI18n.e('Rule name') + '">' +
+            '<button type="button" class="lv-action-btn lv-alert-rule-remove" title="' + LVI18n.e('Remove rule') + '"><i class="fa fa-trash"></i></button>' +
           '</div>' +
           '<div class="lv-alert-rule-bd">' +
             '<div class="lv-alert-rule-row">' +
-              '<span class="lv-alert-rule-lbl">Pattern</span>' +
-              '<input type="text" class="lv-alert-rule-pattern" value="' + lvEscAttr(rule.pattern) + '" placeholder="Text or regex pattern">' +
-              '<label class="lv-alert-rule-regex" title="Use regex"><input type="checkbox" class="lv-alert-rule-is-regex"' + regexChecked + '> Regex</label>' +
+              '<span class="lv-alert-rule-lbl">' + LVI18n.e('Pattern') + '</span>' +
+              '<input type="text" class="lv-alert-rule-pattern" value="' + lvEscAttr(rule.pattern) + '" placeholder="' + LVI18n.e('Text or regex pattern') + '">' +
+              '<label class="lv-alert-rule-regex" title="' + LVI18n.e('Use regex') + '"><input type="checkbox" class="lv-alert-rule-is-regex"' + regexChecked + '> ' + LVI18n.e('Regex') + '</label>' +
             '</div>' +
             '<div class="lv-alert-rule-row">' +
-              '<span class="lv-alert-rule-lbl">Severity</span>' +
+              '<span class="lv-alert-rule-lbl">' + LVI18n.e('Severity') + '</span>' +
               '<select class="lv-alert-rule-severity lv-select">' + sevOpts + '</select>' +
-              '<span class="lv-alert-rule-lbl" style="margin-left:12px">Cooldown</span>' +
+              '<span class="lv-alert-rule-lbl">' + LVI18n.e('Cooldown') + '</span>' +
               '<select class="lv-alert-rule-cooldown lv-select">' + cdOpts + '</select>' +
             '</div>' +
             '<div class="lv-alert-rule-row lv-alert-rule-row--tags">' +
-              '<span class="lv-alert-rule-lbl"><i class="fa fa-tags"></i> Tags' + newBadge + '</span>' +
+              '<span class="lv-alert-rule-lbl"><i class="fa fa-tags"></i> ' + LVI18n.e('Tags') + newBadge + '</span>' +
               '<select class="lv-alert-rule-mitre-picker">' + lvBuildMitrePickerOptions() + '</select>' +
-              '<input type="text" class="lv-alert-rule-tags" value="' + lvEscAttr(tagsStr) + '" placeholder="e.g. T1110, auth, brute-force">' +
-              '<span class="lv-alert-rule-hint">Pick a MITRE technique above or type your own tags below. Comma-separated. Use MITRE technique IDs like T1110 for special highlighting.</span>' +
+              '<input type="text" class="lv-alert-rule-tags" value="' + lvEscAttr(tagsStr) + '" placeholder="' + LVI18n.e('e.g. T1110, auth, brute-force') + '">' +
+              '<span class="lv-alert-rule-hint">' + LVI18n.e('Pick a MITRE technique or type your own tags, separated by commas. Use MITRE technique IDs like T1110 for special highlighting.') + '</span>' +
             '</div>' +
             '<div class="lv-alert-rule-row">' +
-              '<span class="lv-alert-rule-lbl">Sources</span>' +
+              '<span class="lv-alert-rule-lbl">' + LVI18n.e('Sources') + '</span>' +
               '<div class="lv-alert-rule-sources">' + lvRenderSourceCheckboxes(rule.sources || []) + '</div>' +
             '</div>' +
           '</div>' +
         '</div>';
       }
 
-      function lvRenderSourceCheckboxes(selected) {
-        var sysLogs = ['syslog','dmesg','graphql-api.log','nginx-error','phplog','libvirt'];
-        var sysNames = { syslog:'Syslog', dmesg:'Dmesg', 'graphql-api.log':'GraphQL API', 'nginx-error':'Nginx Errors', phplog:'PHP Log', libvirt:'Libvirt' };
-        var html = '';
-        sysLogs.forEach(function(key) {
-          var chk = (selected.indexOf(key) !== -1) ? ' checked' : '';
-          html += '<label class="lv-alert-src-chk"><input type="checkbox" value="' + key + '"' + chk + '> ' + (sysNames[key] || key) + '</label>';
-        });
-
+      function lvAlertSources() {
+        var list = Object.keys(window.lvAlertLogs).map(function(key) { return { key: key, name: window.lvAlertLogs[key], cls: '' }; });
         try {
-          var raw = $('#lvCustomPathsJson').val() || '[]';
-          var arr = JSON.parse(raw);
-          if (Array.isArray(arr)) {
-            arr.forEach(function(c) {
-              if (!c || !c.label || !c.path) return;
-              var slug = lvCustomSlug(c.label);
-              if (!slug) return;
-              var key = 'custom:' + slug;
-              var chk = (selected.indexOf(key) !== -1) ? ' checked' : '';
-              html += '<label class="lv-alert-src-chk lv-alert-src-custom"><input type="checkbox" value="' + key + '"' + chk + '> ' + lvEscAttr(c.label) + '</label>';
-            });
-          }
+          JSON.parse($('#lvCustomPathsJson').val() || '[]').forEach(function(c) {
+            if (!c || !c.label || !c.path) return;
+            var slug = lvCustomSlug(c.label);
+            if (slug) list.push({ key: 'custom:' + slug, name: c.label, cls: ' lv-alert-src-custom' });
+          });
         } catch (e) {  }
-        (window.lvUserScripts || []).forEach(function(sc) {
-          var chk = (selected.indexOf(sc.key) !== -1) ? ' checked' : '';
-          html += '<label class="lv-alert-src-chk lv-alert-src-custom"><input type="checkbox" value="' + lvEscAttr(sc.key) + '"' + chk + '> ' + lvEscAttr(sc.label) + '</label>';
-        });
+        (window.lvUserScripts || []).forEach(function(sc) { list.push({ key: sc.key, name: sc.label, cls: ' lv-alert-src-custom' }); });
+        return list;
+      }
 
-        var dkChk = (selected.indexOf('docker') !== -1) ? ' checked' : '';
-        html += '<label class="lv-alert-src-chk lv-alert-src-sep"><input type="checkbox" value="docker"' + dkChk + '> Docker (all containers)</label>';
+      function lvRenderSourceCheckboxes(selected) {
+        var missing = selected.filter(function(key) { return key !== 'docker'; });
+        var html = '';
+        function add(key, name, cls, note) {
+          missing = missing.filter(function(other) { return other !== key; });
+          html += '<label class="lv-alert-src-chk' + cls + '"><input type="checkbox" value="' + lvEscAttr(key) + '"' + (selected.indexOf(key) !== -1 ? ' checked' : '') + '> ' +
+                  lvEscAttr(name) + (note || '') + '</label>';
+        }
+
+        lvAlertSources().forEach(function(s) { add(s.key, s.name, s.cls); });
+        missing.forEach(function(key) { add(key, key.replace(/^(custom|script):/, ''), ' lv-alert-src-custom', _lvMissingHtml); });
+        add('docker', LVI18n.t('Docker (all containers)'), ' lv-alert-src-sep');
         return html;
       }
 
@@ -2491,23 +2278,6 @@ if (is_readable($_lvVersionFile)) {
         }
       }
 
-      function lvFindBadRegex(done) {
-        var rows = [], patterns = [];
-        if (_lvAlertRulesLoaded) {
-          $('#lvAlertRulesList .lv-alert-rule').each(function() {
-            var pattern = String($(this).find('.lv-alert-rule-pattern').val() || '');
-            if (pattern !== '' && $(this).find('.lv-alert-rule-is-regex').is(':checked')) { rows.push(this); patterns.push(pattern); }
-          });
-        }
-        if (!patterns.length) return done(null);
-        lvApi({
-          data: { action: 'check_alert_regex', patterns: JSON.stringify(patterns) },
-          timeout: 8000,
-          success: function(r) { done(r && Array.isArray(r.invalid) && r.invalid.length ? rows[r.invalid[0]] : null); },
-          error: function() { done(null); }
-        });
-      }
-
       function lvLoadAlertRules() {
         _lvAlertRulesLoaded = false;
         $('#lvAlertAddRule, #lvAlertAddPresets').prop('disabled', true).addClass('disabled');
@@ -2522,22 +2292,22 @@ if (is_readable($_lvVersionFile)) {
             lvAdopt(same);
           },
           error: function(xhr, textStatus) {
-            $('#lvAlertRulesList').html('<div class="lv-sources-loading" style="color:#e74c3c;">Could not load rules (' + lvFailReason(xhr, textStatus) +
-                      '). <a href="#" class="lv-rules-retry">Retry</a></div>');
+            $('#lvAlertRulesList').html('<div class="lv-sources-loading lv-sources-failed">' + LVI18n.e('Could not load rules ({reason}).', { reason: lvFailReason(xhr, textStatus) }) +
+                      ' <a href="#" class="lv-rules-retry">' + LVI18n.e('Retry') + '</a></div>');
           }
         });
       }
 
       $(document).on('click', '.lv-rules-retry', function(e) {
         e.preventDefault();
-        $(this).closest('.lv-sources-loading').text('Loading\u2026').css('color', '');
+        $(this).closest('.lv-sources-loading').text(LVI18n.t('Loading\u2026')).removeClass('lv-sources-failed');
         lvLoadAlertRules();
       });
 
       function lvRenderAllRules() {
         var html = '';
         if (_lvAlertRules.length === 0) {
-          html = '<div class="lv-sources-loading">No alert rules configured. Click "Add Rule" or "Add Common Rules" to get started.</div>';
+          html = '<div class="lv-sources-loading">' + LVI18n.e('No alert rules configured. Click "Add Rule" or "Add Common Rules" to get started.') + '</div>';
         } else {
           _lvAlertRules.forEach(function(rule, i) {
             html += lvRenderAlertRule(rule, i);
@@ -2637,7 +2407,7 @@ if (is_readable($_lvVersionFile)) {
           if (!s) return;
           if (lvIsMitreTag(s)) {
             var url = lvMitreUrl(s);
-            html += '<a href="' + lvEscAttr(url) + '" target="_blank" rel="noopener noreferrer" class="lv-tag lv-tag--mitre" title="View on MITRE ATT&amp;CK (opens in new tab)">' +
+            html += '<a href="' + lvEscAttr(url) + '" target="_blank" rel="noopener noreferrer" class="lv-tag lv-tag--mitre" title="' + LVI18n.e('View on MITRE ATT&CK (opens in new tab)') + '">' +
                       lvEscAttr(s) +
                       '<i class="fa fa-external-link lv-tag-ext" aria-hidden="true"></i>' +
                     '</a>';
@@ -2649,8 +2419,9 @@ if (is_readable($_lvVersionFile)) {
         return html;
       }
 
-      function lvRenderSourceLabel(src) {
-        if (!src) return '';
+      function lvRenderSourceLabel(src, sources) {
+        var known = sources.find(function(s) { return s.key === src; });
+        if (known) return known.name;
         if (src.indexOf('docker:') === 0) return 'docker: ' + src.substring(7);
         if (src.indexOf('custom:') === 0) {
           var slug = src.substring(7);
@@ -2680,21 +2451,22 @@ if (is_readable($_lvVersionFile)) {
             success: function(data) {
               var items = data.history || [];
               if (items.length === 0) {
-                $('#lvAlertHistoryList').html('<div class="lv-sources-loading">No alerts triggered yet.</div>');
+                $('#lvAlertHistoryList').html('<div class="lv-sources-loading">' + LVI18n.e('No alerts triggered yet.') + '</div>');
                 return;
               }
               var html = '';
+              var sources = lvAlertSources();
               items.slice(0, 100).forEach(function(a) {
                 var sev      = ['info','warning','critical'].indexOf(a.severity) !== -1 ? a.severity : 'info';
                 var ruleId   = a.rule_id || '';
                 var isMuted  = ruleId && _lvAlertMutes[ruleId];
                 var menuId   = 'lvAlertMenu_' + Math.random().toString(36).slice(2, 10);
-                var mutedHint = isMuted ? '<span class="lv-alert-muted-pill" title="Rule is currently muted"><i class="fa fa-volume-off"></i> muted</span>' : '';
+                var mutedHint = isMuted ? '<span class="lv-alert-muted-pill" title="' + LVI18n.e('Rule is currently muted') + '"><i class="fa fa-volume-off"></i> ' + LVI18n.e('muted') + '</span>' : '';
                 html += '<div class="lv-alert-history-row' + (isMuted ? ' is-muted' : '') + '" data-rule-id="' + lvEscAttr(ruleId) + '">' +
                   '<span class="lv-alert-history-time">' + lvEscAttr(a.timestamp || '') + '</span>' +
-                  '<span class="lv-alert-history-badge lv-alert-sev--' + sev + '">' + sev + '</span>' +
+                  '<span class="lv-alert-history-badge lv-alert-sev--' + sev + '">' + LVI18n.e(sev) + '</span>' +
                   '<span class="lv-alert-history-name">' + lvEscAttr(a.rule || '') + lvRenderTagBadges(a.tags || []) + mutedHint + '</span>' +
-                  '<span class="lv-alert-history-src">' + lvEscAttr(lvRenderSourceLabel(a.source || '')) + '</span>' +
+                  '<span class="lv-alert-history-src">' + lvEscAttr(lvRenderSourceLabel(a.source || '', sources)) + '</span>' +
                   (ruleId ? lvRenderAlertActionMenu(ruleId, !!isMuted, menuId) : '<span class="lv-alert-history-actions-cell"></span>') +
                   '<div class="lv-alert-history-line">' + $('<span>').text(a.matched_line || '').html() + '</div>' +
                 '</div>';
@@ -2702,7 +2474,7 @@ if (is_readable($_lvVersionFile)) {
               $('#lvAlertHistoryList').html(html);
             },
             error: function() {
-              $('#lvAlertHistoryList').html('<div class="lv-sources-loading" style="color:#e74c3c;">Failed to load history.</div>');
+              $('#lvAlertHistoryList').html('<div class="lv-sources-loading lv-sources-failed">' + LVI18n.e('Failed to load history.') + '</div>');
             }
           });
         });
@@ -2710,15 +2482,15 @@ if (is_readable($_lvVersionFile)) {
 
       function lvRenderAlertActionMenu(ruleId, isMuted, menuId) {
         var muteSection = isMuted
-          ? '<div class="lv-alert-menu-item lv-alert-menu-unmute" data-rule-id="' + lvEscAttr(ruleId) + '"><i class="fa fa-volume-up"></i> Unmute rule</div>'
-          : '<div class="lv-alert-menu-header">Mute this rule</div>' +
-            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="1h"><i class="fa fa-clock-o"></i> For 1 hour</div>' +
-            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="24h"><i class="fa fa-clock-o"></i> For 24 hours</div>' +
-            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="7d"><i class="fa fa-calendar"></i> For 7 days</div>' +
+          ? '<div class="lv-alert-menu-item lv-alert-menu-unmute" data-rule-id="' + lvEscAttr(ruleId) + '"><i class="fa fa-volume-up"></i> ' + LVI18n.e('Unmute rule') + '</div>'
+          : '<div class="lv-alert-menu-header">' + LVI18n.e('Mute this rule') + '</div>' +
+            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="1h"><i class="fa fa-clock-o"></i> ' + LVI18n.e('For 1 hour') + '</div>' +
+            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="24h"><i class="fa fa-clock-o"></i> ' + LVI18n.e('For 24 hours') + '</div>' +
+            '<div class="lv-alert-menu-item" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="7d"><i class="fa fa-calendar"></i> ' + LVI18n.e('For 7 days') + '</div>' +
             '<div class="lv-alert-menu-sep"></div>' +
-            '<div class="lv-alert-menu-item lv-alert-menu-item--danger" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="permanent"><i class="fa fa-volume-off"></i> Permanently</div>';
+            '<div class="lv-alert-menu-item lv-alert-menu-item--danger" data-action="mute" data-rule-id="' + lvEscAttr(ruleId) + '" data-duration="permanent"><i class="fa fa-volume-off"></i> ' + LVI18n.e('Permanently') + '</div>';
 
-        var btnLabel    = isMuted ? 'Unmute' : 'Mute';
+        var btnLabel    = isMuted ? LVI18n.e('Unmute') : LVI18n.e('Mute');
         var btnLeftIcon = isMuted ? 'fa-volume-up' : 'fa-volume-off';
         var btnClass    = 'lv-alert-row-menu-btn' + (isMuted ? ' lv-alert-row-menu-btn--muted' : '');
 
@@ -2837,7 +2609,7 @@ if (is_readable($_lvVersionFile)) {
           data: { action: 'set_alert_mute', rule_id: ruleId, duration: duration },
           timeout: 10000,
           success: function() { lvLoadAlertHistory(); },
-          error: function() { lvNotice('Not muted', 'Failed to mute rule.'); }
+          error: function(xhr) { lvNotice(LVI18n.t('Not muted'), xhr.status === 404 ? LVI18n.t('The rule behind this alert has been removed.') : LVI18n.t('Failed to mute rule.')); }
         });
       });
 
@@ -2850,7 +2622,7 @@ if (is_readable($_lvVersionFile)) {
           data: { action: 'unset_alert_mute', rule_id: ruleId },
           timeout: 10000,
           success: function() { lvLoadAlertHistory(); },
-          error: function() { lvNotice('Still muted', 'Failed to unmute rule.'); }
+          error: function() { lvNotice(LVI18n.t('Still muted'), LVI18n.t('Failed to unmute rule.')); }
         });
       });
 
@@ -2858,15 +2630,16 @@ if (is_readable($_lvVersionFile)) {
         var $btn = $(this);
         if ($btn.prop('disabled')) return;
         var origHtml = $btn.html();
-        $btn.prop('disabled', true).addClass('disabled').html('<i class="fa fa-spinner fa-spin"></i> Scanning...');
+        $btn.prop('disabled', true).addClass('disabled').html('<i class="fa fa-spinner fa-spin"></i> ' + LVI18n.e('Scanning...'));
         lvApi({
           data: { action: 'run_alerts_scan' },
           timeout: 60000,
           success: function(data) {
             var n = (data && typeof data.new_alerts === 'number') ? data.new_alerts : 0;
-            var msg = (n === 0) ? 'Scan complete. No new alerts.'
-                                : ('Scan complete. ' + n + ' new alert' + (n === 1 ? '' : 's') + ' found.');
-            $btn.html('<i class="fa fa-check"></i> ' + (n === 0 ? 'No new alerts' : (n + ' new')));
+            var msg = (n === 0) ? LVI18n.e('Scan complete. No new alerts.')
+                    : (n === 1) ? LVI18n.e('Scan complete. {count} new alert found.', { count: n })
+                                : LVI18n.e('Scan complete. {count} new alerts found.', { count: n });
+            $btn.html('<i class="fa fa-check"></i> ' + (n === 0 ? LVI18n.e('No new alerts') : LVI18n.e('{count} new', { count: n })));
             setTimeout(function() { $btn.html(origHtml).prop('disabled', false).removeClass('disabled'); }, 2500);
             lvLoadAlertHistory();
 
@@ -2875,13 +2648,13 @@ if (is_readable($_lvVersionFile)) {
             setTimeout(function() { $toast.fadeOut(400, function() { $toast.remove(); }); }, 2500);
           },
           error: function(xhr) {
-            var msg = 'Scan failed.';
+            var msg = LVI18n.t('Scan failed.');
             try {
               var resp = xhr.responseJSON || JSON.parse(xhr.responseText || '{}');
-              if (resp && resp.message) msg = resp.message;
-              else if (resp && resp.busy) msg = 'A scan is already running.';
+              if (resp && resp.message) msg = LVI18n.t(resp.message);
+              else if (resp && resp.busy) msg = LVI18n.t('A scan is already running.');
             } catch (e) {}
-            $btn.html('<i class="fa fa-exclamation-triangle"></i> Error');
+            $btn.html('<i class="fa fa-exclamation-triangle"></i> ' + LVI18n.e('Error'));
             setTimeout(function() { $btn.html(origHtml).prop('disabled', false).removeClass('disabled'); }, 2500);
             var $toast = $('<div class="lv-toast-inline lv-toast-inline--error">').text(msg);
             $btn.closest('.lv-alert-history-actions').append($toast);

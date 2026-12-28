@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ============================================================================
 # LOGS VIEWER
-# Copyright (C) 2026 Lazaros Chalkidis
+# Copyright (C) 2026-27 Lazaros Chalkidis
 # License: GPLv3
 # =========================================================================
 
@@ -15,11 +15,12 @@ MONO = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace"
 BG, PANEL, ROW = '#1a1a1a', '#242424', '#2e2e2e'
 BORDER = 'rgba(255,255,255,.10)'
 BORDER2 = 'rgba(255,255,255,.18)'
-T85, T65, T45, T30, T18 = (f'rgba(255,255,255,{a})' for a in ('.85', '.65', '.45', '.30', '.18'))
+T85, T65, T52, T49, T30, T18 = (f'rgba(255,255,255,{a})' for a in ('.85', '.65', '.52', '.49', '.30', '.18'))
 BLUE = '#42a5f5'
 ACCENT = '#f47d42'
 GREEN = '#4caf50'
 ACTIVE = '#4299e4'
+T_BLUE, T_GREEN = '#4a9eeb', '#66bb6a'
 YELLOW = '#ffb300'
 INFO, WARN, ERR, CRIT = '#378ADD', '#EF9F27', '#E5622A', '#D43A3A'
 RUN, STOP, IDLE = '#2ecc71', '#e74c3c', '#6a6a6a'
@@ -96,7 +97,7 @@ class Svg:
         return self.text(x, y, s, fill=BLUE, size=10.5, anchor=anchor, weight='600')
 
     def check(self, x, y, on=True, dim=False, size=11):
-        self.rect(x, y, size, size, rx=2, fill='none', stroke=BLUE if on else (T18 if dim else T45), sw=1.2)
+        self.rect(x, y, size, size, rx=2, fill='none', stroke=BLUE if on else (T18 if dim else T52), sw=1.2)
         if on:
             k = size / 11
             self.path(f'M{n(x + 2.4 * k)} {n(y + 5.6 * k)}l{n(2.2 * k)} {n(2.2 * k)} {n(4 * k)} {n(-4.4 * k)}', stroke=BLUE, sw=1.5)
@@ -105,10 +106,10 @@ class Svg:
     def dot(self, cx_, cy, color, r=3):
         return self.circle(cx_, cy, r, fill=color)
 
-    def caret(self, x, y, color=T45):
+    def caret(self, x, y, color=T52):
         return self.path(f'M{n(x)} {n(y)}l3 3.4 3-3.4z', stroke=None, fill=color)
 
-    def tri(self, x, y, d, color=T45, k=3.4):
+    def tri(self, x, y, d, color=T52, k=3.4):
         pts = {'up': f'M{n(x - k)} {n(y + k / 2)}l{n(k)} {n(-k)} {n(k)} {n(k)}z',
                'left': f'M{n(x + k / 2)} {n(y - k)}l{n(-k)} {n(k)} {n(k)} {n(k)}z',
                'right': f'M{n(x - k / 2)} {n(y - k)}l{n(k)} {n(k)} {n(-k)} {n(k)}z'}[d]
@@ -143,7 +144,7 @@ class Svg:
         self.path(f'M{n(x)} {n(y - 0.4)}v2.6', stroke=color, sw=1.1)
         return self.circle(x, y - 2, 0.6, fill=color)
 
-    def i_trash(self, x, y, color=T45):
+    def i_trash(self, x, y, color=T52):
         return self.path(f'M{n(x - 5)} {n(y - 3)}h10M{n(x - 3)} {n(y - 3)}v8h6v-8M{n(x - 1.5)} {n(y - 5)}h3', stroke=color, sw=1.1)
 
     def i_refresh(self, x, y, color=T65):
@@ -165,11 +166,11 @@ class Svg:
             d += f'M{n(x + dx * 3.9)} {n(y + dy * 3.9)}L{n(x + dx * 5.4)} {n(y + dy * 5.4)}'
         return self.path(d, stroke=color, sw=1.5)
 
-    def i_search(self, x, y, color=T45):
+    def i_search(self, x, y, color=T52):
         self.circle(x, y, 3, stroke=color, sw=1.1)
         return self.path(f'M{n(x + 2.2)} {n(y + 2.2)}l2.6 2.6', stroke=color, sw=1.1)
 
-    def i_clock(self, x, y, color=T45):
+    def i_clock(self, x, y, color=T52):
         self.circle(x, y, 4.4, stroke=color, sw=1.1)
         return self.path(f'M{n(x)} {n(y - 2.5)}v2.8l1.9 1.2', stroke=color, sw=1.1)
 
@@ -191,7 +192,7 @@ class Svg:
     def i_ext(self, x, y, color=ACCENT):
         return self.path(f'M{n(x - 2.5)} {n(y + 2.5)}l5-5M{n(x - 0.8)} {n(y - 2.5)}h3.3v3.3', stroke=color, sw=1)
 
-    def i_x(self, x, y, color=T45, k=2.6):
+    def i_x(self, x, y, color=T52, k=2.6):
         return self.path(f'M{n(x - k)} {n(y - k)}l{n(2 * k)} {n(2 * k)}M{n(x + k)} {n(y - k)}l{n(-2 * k)} {n(2 * k)}', stroke=color, sw=1.2)
 
     def i_logs(self, x, y, color=T65):
@@ -208,13 +209,16 @@ class Svg:
 
 LOGBG = '#161616'
 W_HDR, W_WARN, W_ERR = '#aaaaaa', '#ffbf00', '#ff8c00'
-T_INFO, T_WARN, T_ERR, T_OK = '#378ADD', '#EF9F27', '#D43A3A', '#4caf50'
+T_INFO, T_WARN, T_ERR, T_OK = '#378ADD', '#EF9F27', '#ee7373', '#4caf50'
 LEVEL = {'': T65, 'info': T_INFO, 'warning': T_WARN, 'error': T_ERR, 'success': T_OK}
 M_SYSLOG, M_PLEX, M_HOSTS = '#e91e63', '#4caf50', '#378ADD'
 
 def rgba(hexc, a):
     c = hexc.lstrip('#')
     return f'rgba({int(c[0:2], 16)},{int(c[2:4], 16)},{int(c[4:6], 16)},{a})'
+
+def lighter(hexc):
+    return '#' + ''.join(f'{round(int(hexc[i:i + 2], 16) * .6 + 102):02x}' for i in (1, 3, 5))
 
 def file_icon(s, cx_, y, color):
     x = cx_ - 9
@@ -224,13 +228,13 @@ def sec_header(s, title, pill, pw):
     s.rect(14, 14, 752, 24)
     s.text(26, 30, title, size=11, weight='600')
     s.pill(736, 19, pill, pw)
-    s.tri(749, 26, 'up', T30)
+    s.tri(749, 26, 'up', T49)
 
 def sidebar(s, x, y, groups):
     for title, count, rows in groups:
-        s.text(x + 10, y + 14, title, fill=T45, size=8.5, weight='700', ls=0.4)
+        s.text(x + 10, y + 14, title, fill=T52, size=8.5, weight='700', ls=0.4)
         s.rect(x + 176, y + 4, 17, 12, fill='rgba(255,255,255,.06)', stroke=None)
-        s.text(x + 184.5, y + 13, str(count), fill=T45, size=8, anchor='middle', weight='700')
+        s.text(x + 184.5, y + 13, str(count), fill=T52, size=8, anchor='middle', weight='700')
         y += 20
         for name, dot, size, state in rows:
             tx = x + 26
@@ -242,16 +246,16 @@ def sidebar(s, x, y, groups):
                 s.path(f'M{x + 9} {y + 9.8}l2.3 2.3 4-4.6', stroke=ACTIVE, sw=1.5)
                 tx = x + 36
             s.dot(tx - 9, y + 9.5, dot, r=2.8)
-            s.text(tx, y + 13.2, name, fill=ACTIVE if state == 'active' else (T85 if state == 'ticked' else T65), size=10.5,
+            s.text(tx, y + 13.2, name, fill=T_BLUE if state == 'active' else (T85 if state == 'ticked' else T65), size=10.5,
                    weight='600' if state == 'active' else 'normal')
-            s.text(x + 193, y + 13, size, fill=T45, size=8.5, anchor='end')
+            s.text(x + 193, y + 13, size, fill=T52, size=8.5, anchor='end')
             y += 19
         y += 6
     return y
 
 def toolbar(s, x, y, xr, counts, mode):
-    for label, val, col, w in (('INFO', counts[0], T_INFO, 62), ('WARNINGS', counts[1], T_WARN, 88), ('ERRORS', counts[2], T_ERR, 68),
-                               ('CRITICAL', counts[3], T30, 78)):
+    for label, val, col, w in (('INFO', counts[0], T_BLUE, 62), ('WARNINGS', counts[1], T_WARN, 88), ('ERRORS', counts[2], T_ERR, 68),
+                               ('CRITICAL', counts[3], T49, 78)):
         s.rect(x, y, w, 20, fill='rgba(255,255,255,.04)', stroke=col, sw=1)
         s.spans(x + w / 2, y + 13.5, [(label + ' ', col, '500'), (val, col, '700')], size=8.5, mono=False, anchor='middle', ls=0.3)
         x += w + 5
@@ -262,18 +266,18 @@ def toolbar(s, x, y, xr, counts, mode):
     for name, mx in (('LIVE', xr - 88), ('MERGE', xr - 43)):
         on = name.lower() == mode
         s.rect(mx, y, 43, 20, fill='rgba(76,175,80,.10)' if on else 'rgba(255,255,255,.04)', stroke='rgba(76,175,80,.40)' if on else BORDER2)
-        s.text(mx + 21.5, y + 13.5, name, fill=GREEN if on else T65, size=8.5, anchor='middle', weight='600', ls=0.3)
+        s.text(mx + 21.5, y + 13.5, name, fill=T_GREEN if on else T65, size=8.5, anchor='middle', weight='600', ls=0.3)
 
 def statusbar(s, x, y, w, total, live):
     s.rect(x, y, w, 22, fill='rgba(255,255,255,.03)', stroke='rgba(255,255,255,.06)')
-    s.spans(x + 10, y + 14.8, [(total, T85, '700'), (' lines', T45)], size=9.5, mono=False)
+    s.spans(x + 10, y + 14.8, [(total, T85, '700'), (' lines', T52)], size=9.5, mono=False)
     s.rect(x + 164, y + 3.5, 190, 15, fill='rgba(255,255,255,.04)')
     s.i_search(x + 174, y + 10.5)
-    s.text(x + 184, y + 14.5, 'Search current log...', fill=T30, size=9)
+    s.text(x + 184, y + 14.5, 'Search current log...', fill=T49, size=9)
     if live:
         s.rect(x + w - 82, y + 3.5, 74, 15, fill='rgba(76,175,80,.10)', stroke='rgba(76,175,80,.30)')
         s.dot(x + w - 73, y + 11, GREEN, r=2.6)
-        s.text(x + w - 14, y + 14.3, '5sec · LIVE', fill=GREEN, size=8.5, anchor='end', ls=0.2)
+        s.text(x + w - 14, y + 14.3, '5sec · LIVE', fill=T_GREEN, size=8.5, anchor='end', ls=0.2)
 
 def tool_lines(s, x, y, w, lines, pitch=16.5):
     for i, (text, lvl) in enumerate(lines):
@@ -299,7 +303,7 @@ s = Svg(350, 'Ticking log sources on a settings tab')
 x = 14
 for name, w, on in (('Dashboard Widget', 126, True), ('Tool Page', 84, False), ('Backup Logs', 96, False), ('Alerts', 66, False)):
     s.rect(x, 14, w, 23, fill=PANEL if on else '#1e1e1e', stroke='rgba(244,125,66,.45)' if on else BORDER)
-    s.text(x + w / 2, 29.5, name, fill=T85 if on else T45, size=10, anchor='middle', weight='600')
+    s.text(x + w / 2, 29.5, name, fill=T85 if on else T52, size=10, anchor='middle', weight='600')
     x += w + 2
 s.note(754, 29.5, 'Each tab keeps its own ticks', anchor='end')
 s.arrow(548, 26, 402, 26)
@@ -307,14 +311,14 @@ s.panel(14, 41, 752, 256)
 s.rect(22, 49, 736, 22)
 s.text(32, 64, 'Log source options', size=11, weight='600')
 s.pill(734, 53, 'Widget only', 62)
-s.tri(747, 60, 'up', T30)
+s.tri(747, 60, 'up', T49)
 
 def card(y, title, rows, note=None, scan=False):
     h = 20 + 20 * len(rows) + (22 if note else 0) + 23
     s.rect(30, y, 720, h, fill='#1c1c1c')
     s.rect(30, y, 720, 20, fill=ROW)
     s.text(40, y + 14, title, size=10.5, weight='600')
-    s.tri(738, y + 10, 'up', T30)
+    s.tri(738, y + 10, 'up', T49)
     yy = y + 20
     for i, (on, grey, name, path, state, size) in enumerate(rows):
         s.rect(30.5, yy, 719, 20, rx=0, fill='#1e1e1e' if i % 2 == 0 else '#1a1a1a', stroke=None)
@@ -322,7 +326,7 @@ def card(y, title, rows, note=None, scan=False):
         s.check(40, yy + 4.5, on=on, dim=grey)
         s.text(58, yy + 14, name, fill=T30 if grey else T85, size=10.5, weight='600')
         if path:
-            s.text(212, yy + 13.5, path, fill=T18 if grey else T45, size=9, mono=True)
+            s.text(212, yy + 13.5, path, fill=T18 if grey else T52, size=9, mono=True)
         if state:
             s.dot(216, yy + 10, state[1], r=2.6)
             s.text(224, yy + 13.5, state[0], fill=T65, size=9.5)
@@ -358,11 +362,11 @@ s.i_logs(28, 21)
 s.text(58, 35, 'LOGS VIEWER', size=12.5, weight='700')
 s.rect(58, 43, 22, 11, rx=5.5, fill='rgba(0,136,204,.30)', stroke='#0088cc', sw=1)
 s.circle(74.5, 48.5, 3.6, fill=T85)
-s.spans(87, 52, [('Autoscroll ', T65), ('On', '#0a9be0')], size=9.5, mono=False, weight='600')
+s.spans(87, 52, [('Autoscroll ', T65), ('On', '#82bffe')], size=9.5, mono=False, weight='600')
 for i, hx in enumerate((668.5, 693.5, 718.5, 743.5)):
     s.rect(hx - 10.5, 22, 21, 21)
     (s.i_refresh, s.i_down, s.i_list, s.i_cog)[i](hx, 32.5)
-s.field(658, 48, 96, 'Search...', h=16, color=T30, size=9)
+s.field(658, 48, 96, 'Search...', h=16, color=T49, size=9)
 
 s.rect(26, 72, 426, 25, rx=5, fill='rgba(255,255,255,.05)', stroke=None)
 x = 30
@@ -371,21 +375,21 @@ for name, col, w in (('System', C_SYS, 80), ('Docker', C_DOCKER, 78), ('VMs', C_
     if on:
         s.rect(x, 75, w, 19, fill='#1b1b1b', stroke='rgba(255,255,255,.14)')
     s.dot(x + 11, 84.5, col)
-    s.text(x + 19, 88, name, fill=T85 if on else T45, size=10, weight='600')
-    s.caret(x + w - 13, 83, T45 if on else T30)
+    s.text(x + 19, 88, name, fill=T85 if on else T52, size=10, weight='600')
+    s.caret(x + w - 13, 83, T52 if on else T49)
     x += w + 1
 for name, cxr, w in (('Syntax', 622, 66), ('Filter', 692, 62)):
     s.rect(cxr, 73, w, 23, fill='#1b1b1b')
     s.text(cxr + 10, 88, name, fill=T65, size=10, weight='600')
-    s.caret(cxr + w - 14, 83, T30)
+    s.caret(cxr + w - 14, 83, T49)
 
 s.rect(26, 104, 728, 86, rx=2, fill='#1b1b1b')
 for i, (hdr, rest) in enumerate((
-    ('Nov 11 14:02:11 Raptor1 kernel:', [(' mdcmd (36): check correct', T85)]),
-    ('Nov 11 14:02:19 Raptor1 emhttpd:', [(' read SMART /dev/sdc', T85)]),
-    ('Nov 11 14:02:27 Raptor1 nginx:', [(' ', T85), ('warning', W_WARN, '700'), (': upstream response is buffered', T85)]),
-    ('Nov 11 14:02:31 Raptor1 kernel:', [(' I/O ', T85), ('error', W_ERR, '700'), (', dev sdc, sector 2048', T85)]),
-    ('Nov 11 14:02:36 Raptor1 webGUI:', [(' Successful login user root from 10.0.0.12', T85)]),
+    ('Nov 11 14:02:11 Tower kernel:', [(' mdcmd (36): check correct', T85)]),
+    ('Nov 11 14:02:19 Tower emhttpd:', [(' read SMART /dev/sdc', T85)]),
+    ('Nov 11 14:02:27 Tower nginx:', [(' ', T85), ('warning', W_WARN, '700'), (': upstream response is buffered', T85)]),
+    ('Nov 11 14:02:31 Tower kernel:', [(' I/O ', T85), ('error', W_ERR, '700'), (', dev sdc, sector 2048', T85)]),
+    ('Nov 11 14:02:36 Tower webGUI:', [(' Successful login user root from 192.168.1.5', T85)]),
 )):
     s.spans(36, 121 + i * 14.5, [(hdr, W_HDR)] + rest)
 s.path('M751 187.5l1.5-1.5M747.5 187.5l5-5M744 187.5l8.5-8.5', stroke=T30, sw=0.9)
@@ -398,16 +402,16 @@ s.rect(26, 193, 728, 45, rx=0, fill='rgba(255,255,255,.035)', stroke=BORDER)
 s.circle(36, 206.5, 3, fill=RUN, opacity=0.7)
 s.text(44, 210, '1284', size=10, weight='600')
 bx = 256
-for label, val, col, w, a in (('Info', '212', '#378ADD', 58, 1), ('Warnings', '24', '#EF9F27', 78, 1),
-                              ('Errors', '9', '#E5622A', 56, 1), ('Critical', '0', '#D43A3A', 60, 0.5)):
-    s.rect(bx, 198, w, 17, rx=5, fill=rgba(col, 0.10 * a), stroke=rgba(col, 0.35 * a))
-    s.spans(bx + w / 2, 210, [(label + ' ', rgba(col, 0.85 * a), '500'), (val, rgba(col, a), '700')], size=9.5, mono=False, anchor='middle')
+for label, val, col, ink, w in (('Info', '212', INFO, '#82bffe', 58), ('Warnings', '24', WARN, '#f9bc4e', 78),
+                                ('Errors', '9', ERR, '#ff9e71', 56), ('Critical', '0', '#ffffff', T65, 60)):
+    s.rect(bx, 198, w, 17, rx=5, fill=rgba(col, 0.10 if val != '0' else 0.04), stroke=rgba(col, 0.35 if val != '0' else 0.10))
+    s.spans(bx + w / 2, 210, [(label + ' ', ink, '500'), (val, ink, '700')], size=9.5, mono=False, anchor='middle')
     bx += w + 6
 s.i_clock(694, 206.5)
-s.text(746, 210, '14:02:36', fill=T45, size=9.5, anchor='end')
+s.text(746, 210, '14:02:36', fill=T52, size=9.5, anchor='end')
 s.rect(26.5, 219, 727, 18.5, rx=0, fill='#1b1b1b', stroke=None)
-s.text(34, 231.5, 'Selected: System → Syslog', fill=T45, size=9.5)
-s.spans(746, 231.5, [('+12 new lines', 'rgba(46,204,113,.85)'), ('   |   ', T18), ('+1 err', '#ff8c00'), ('   |   ', T18), ('1.2 MB', T30)],
+s.text(34, 231.5, 'Selected: System → Syslog', fill=T52, size=9.5)
+s.spans(746, 231.5, [('+12 new lines', 'rgba(46,204,113,.85)'), ('   |   ', T18), ('+1 err', '#ff8c00'), ('   |   ', T18), ('1.2 MB', T49)],
         size=9.5, mono=False, anchor='end')
 
 s.arrow_d('M20 262V84.5H28')
@@ -421,7 +425,7 @@ s = Svg(328, 'The Tools page')
 s.panel(14, 14, 752, 38)
 s.i_logs(28, 21.5)
 s.text(58, 31, 'LOGS VIEWER', size=12.5, weight='700')
-s.text(58, 44, 'Browse log sources from your server', fill=T45, size=9.5)
+s.text(58, 44, 'Browse log sources from your server', fill=T52, size=9.5)
 for i, hx in enumerate((718.5, 743.5)):
     s.rect(hx - 10.5, 22.5, 21, 21)
     (s.i_down, s.i_cog)[i](hx, 33)
@@ -436,15 +440,15 @@ sidebar(s, 15, 66, [
 toolbar(s, 236, 69, 756, ('212', '24', '9', '0'), 'live')
 s.rect(236, 96, 520, 158, rx=2, fill=LOGBG)
 tool_lines(s, 246, 113.5, 518, [
-    ('Nov 11 14:01:58 Raptor1 kernel: md: sync done.', ''),
-    ('Nov 11 14:02:11 Raptor1 kernel: mdcmd (36): check correct', ''),
-    ('Nov 11 14:02:19 Raptor1 emhttpd: read SMART /dev/sdc', ''),
-    ('Nov 11 14:02:27 Raptor1 nginx: warning: upstream response is buffered', 'warning'),
-    ('Nov 11 14:02:31 Raptor1 kernel: I/O error, dev sdc, sector 2048', 'error'),
-    ('Nov 11 14:02:36 Raptor1 webGUI: Successful login user root from 10.0.0.12', 'success'),
-    ('Nov 11 14:02:40 Raptor1 emhttpd: spinning down /dev/sdd', ''),
-    ('Nov 11 14:02:44 Raptor1 kernel: usb 1-2: new high-speed USB device', ''),
-    ('Nov 11 14:02:51 Raptor1 nginx: notice: signal process started', 'info'),
+    ('Nov 11 14:01:58 Tower kernel: md: sync done.', ''),
+    ('Nov 11 14:02:11 Tower kernel: mdcmd (36): check correct', ''),
+    ('Nov 11 14:02:19 Tower emhttpd: read SMART /dev/sdc', ''),
+    ('Nov 11 14:02:27 Tower nginx: warning: upstream response is buffered', 'warning'),
+    ('Nov 11 14:02:31 Tower kernel: I/O error, dev sdc, sector 2048', 'error'),
+    ('Nov 11 14:02:36 Tower webGUI: Successful login user root from 192.168.1.5', 'success'),
+    ('Nov 11 14:02:40 Tower emhttpd: spinning down /dev/sdd', ''),
+    ('Nov 11 14:02:44 Tower kernel: usb 1-2: new high-speed USB device', ''),
+    ('Nov 11 14:02:51 Tower nginx: notice: signal process started', 'info'),
 ])
 statusbar(s, 236, 260, 520, '1,284', True)
 s.arrow(64, 303, 37, 275)
@@ -456,12 +460,12 @@ made.append(('04-the-tools-page.svg', s.out()))
 s = Svg(258, 'Filtering the log on a piece of selected text')
 s.panel(14, 14, 752, 84)
 s.rect(26, 22, 728, 68, rx=2, fill=LOGBG)
-pre = 'Nov 11 14:02:31 Raptor1 kernel: I/O error, dev '
+pre = 'Nov 11 14:02:31 Tower kernel: I/O error, dev '
 s.rect(cx(36, len(pre)) - 1, 53.5 - 10, 3 * 9.5 * CH + 2, 13, rx=1, fill='#2f6fb5', stroke=None)
-s.text(36, 38, 'Nov 11 14:02:19 Raptor1 emhttpd: read SMART /dev/sdc', fill=T65, size=9.5, mono=True)
+s.text(36, 38, 'Nov 11 14:02:19 Tower emhttpd: read SMART /dev/sdc', fill=T65, size=9.5, mono=True)
 s.spans(36, 53.5, [(pre, T_ERR), ('sdc', '#ffffff'), (', sector 2048', T_ERR)])
-s.text(36, 69, 'Nov 11 14:02:33 Raptor1 nginx: warning: upstream response is buffered', fill=T_WARN, size=9.5, mono=True)
-s.text(36, 84.5, 'Nov 11 14:02:36 Raptor1 webGUI: Successful login user root from 10.0.0.12', fill=T_OK, size=9.5, mono=True)
+s.text(36, 69, 'Nov 11 14:02:33 Tower nginx: warning: upstream response is buffered', fill=T_WARN, size=9.5, mono=True)
+s.text(36, 84.5, 'Nov 11 14:02:36 Tower webGUI: Successful login user root from 192.168.1.5', fill=T_OK, size=9.5, mono=True)
 s.rect(470, 47, 160, 42, rx=4, fill='#2b2b2b', stroke=BORDER2)
 s.i_copy(483, 58)
 s.text(494, 61.5, 'Copy line', fill=T85, size=10)
@@ -477,14 +481,14 @@ s.rect(26, 136, 728, 22, fill='rgba(255,255,255,.03)', stroke=BORDER)
 s.rect(32, 139.5, 560, 15, fill='#1e1e1e', stroke='rgba(255,255,255,.12)')
 s.i_search(42, 146.5)
 s.text(52, 150.5, 'sdc', fill=T85, size=9.5)
-s.text(606, 150.5, '3 of 1,284 lines', fill=T45, size=9.5)
+s.text(606, 150.5, '3 of 1,284 lines', fill=T52, size=9.5)
 s.rect(728, 139.5, 20, 15, fill='rgba(255,255,255,.04)')
 s.i_x(738, 147)
 s.rect(26, 164, 728, 52, rx=2, fill=LOGBG)
 for i, (a, b, lvl) in enumerate((
-    ('Nov 11 14:02:19 Raptor1 emhttpd: read SMART /dev/', '', ''),
-    ('Nov 11 14:02:31 Raptor1 kernel: I/O error, dev ', ', sector 2048', 'error'),
-    ('Nov 11 14:08:02 Raptor1 emhttpd: spinning down /dev/', '', ''),
+    ('Nov 11 14:02:19 Tower emhttpd: read SMART /dev/', '', ''),
+    ('Nov 11 14:02:31 Tower kernel: I/O error, dev ', ', sector 2048', 'error'),
+    ('Nov 11 14:08:02 Tower emhttpd: spinning down /dev/', '', ''),
 )):
     y = 180 + i * 15.5
     s.rect(cx(36, len(a)) - 1, y - 10, 3 * 9.5 * CH + 2, 13, rx=1.5, fill='rgba(244,125,66,.40)', stroke=None)
@@ -511,26 +515,26 @@ for name, col, w in SRC:
     s.rect(x, 52.5, w, 15, fill='rgba(255,255,255,.04)', stroke=BORDER2)
     s.dot(x + 9, 60, col, r=2.8)
     s.text(x + 16, 63.5, name, fill=T85, size=9.5)
-    s.i_x(x + w - 9, 60, T45, k=2)
+    s.i_x(x + w - 9, 60, T52, k=2)
     x += w + 5
 s.rect(732, 52.5, 18, 15, fill='rgba(255,255,255,.04)')
-s.i_x(741, 60, T45, k=2.2)
+s.i_x(741, 60, T52, k=2.2)
 s.rect(236, 77, 520, 124, rx=2, fill=LOGBG)
 for i, (k, text, lvl) in enumerate((
-    (0, 'Nov 11 14:02:27 Raptor1 nginx: warning: upstream response is buffered', 'warning'),
-    (2, '10.0.0.12 - - [11/Nov/2026:14:02:28 +0200] "GET /library HTTP/1.1" 200', ''),
+    (0, 'Nov 11 14:02:27 Tower nginx: warning: upstream response is buffered', 'warning'),
+    (2, '192.168.1.5 - - [11/Nov/2026:14:02:28 +0200] "GET /library HTTP/1.1" 200', ''),
     (1, 'Nov 11 14:02:29 Transcoder: session started for "Dune"', ''),
-    (0, 'Nov 11 14:02:31 Raptor1 kernel: I/O error, dev sdc, sector 2048', 'error'),
+    (0, 'Nov 11 14:02:31 Tower kernel: I/O error, dev sdc, sector 2048', 'error'),
     (1, 'Nov 11 14:02:32 Transcoder: read error on /media/Dune.mkv', 'error'),
-    (2, '10.0.0.12 - - [11/Nov/2026:14:02:33 +0200] "GET /video HTTP/1.1" 500', ''),
-    (0, 'Nov 11 14:02:36 Raptor1 webGUI: Successful login user root', 'success'),
+    (2, '192.168.1.5 - - [11/Nov/2026:14:02:33 +0200] "GET /video HTTP/1.1" 500', ''),
+    (0, 'Nov 11 14:02:36 Tower webGUI: Successful login user root', 'success'),
 )):
     name, col, _ = SRC[k]
     y = 94 + i * 16
     if i % 2 == 1:
         s.rect(237, y - 11.5, 518, 16, rx=0, fill='rgba(255,255,255,.03)', stroke=None)
     s.rect(244, y - 10.5, 74, 14, rx=2.5, fill=rgba(col, 0.16), stroke=rgba(col, 0.45))
-    s.text(281, y - 0.5, name.upper(), fill=col, size=7.5, anchor='middle', weight='700', ls=0.2)
+    s.text(281, y - 0.5, name.upper(), fill=lighter(col), size=7.5, anchor='middle', weight='700', ls=0.2)
     s.text(326, y, text, fill=LEVEL[lvl], size=9.5, mono=True)
 statusbar(s, 236, 207, 520, '2,416', False)
 s.arrow(66, 247, 30, 190)
@@ -544,7 +548,7 @@ s.text(26, 30, 'Custom log paths', size=11, weight='600')
 s.rect(678, 19, 58, 14, fill='rgba(255,140,0,.08)', stroke='rgba(255,140,0,.5)')
 s.i_link(688, 26)
 s.text(712, 29.3, 'Shared', fill=T65, size=8.5, anchor='middle')
-s.tri(749, 26, 'up', T30)
+s.tri(749, 26, 'up', T49)
 s.panel(14, 38, 752, 170)
 s.note_bar(26, 46, 596, [('Shared definitions.', YELLOW, '600'),
                          (' Custom log paths defined here apply across Tool page, Dashboard widget, Alerts and Backup.', T85)])
@@ -579,10 +583,10 @@ s.rect(300, 47, 20, 17, fill='rgba(255,255,255,.035)', stroke='rgba(255,255,255,
 s.tri(310, 55.5, 'left', T65)
 s.text(390, 59.5, 'November 2026', size=11, anchor='middle', weight='600')
 s.rect(460, 47, 20, 17, fill='rgba(255,255,255,.035)', stroke='rgba(255,255,255,.15)')
-s.tri(470, 55.5, 'right', T30)
+s.tri(470, 55.5, 'right', T49)
 PITCH = 104.67
 for i, d in enumerate(('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')):
-    s.text(76 + i * PITCH, 80, d, fill=T45, size=8.5, anchor='middle')
+    s.text(76 + i * PITCH, 80, d, fill=T52, size=8.5, anchor='middle')
 day = 1
 for r in range(6):
     for c in range(7):
@@ -597,12 +601,12 @@ for r in range(6):
                weight='600' if (sel or today) else 'normal')
         day += 1
 s.rect(26, 204, 8, 8, rx=2, fill='rgba(76,175,80,.40)', stroke=None)
-s.text(38, 211.5, 'Backup available', fill=T45, size=9)
+s.text(38, 211.5, 'Backup available', fill=T52, size=9)
 s.rect(142, 204, 8, 8, rx=2, fill=ACCENT, stroke=None)
-s.text(154, 211.5, 'Today', fill=T45, size=9)
+s.text(154, 211.5, 'Today', fill=T52, size=9)
 s.rect(26, 220, 728, 36, rx=6, fill='rgba(255,255,255,.035)')
 s.text(38, 235, 'logsviewer-2026-11-10.zip', size=10.5, weight='600')
-s.text(38, 248.5, 'System (2) + Docker (2) + VMs (1) + User Scripts (1) + Custom (1)   4.8 MB', fill=T45, size=9.5)
+s.text(38, 248.5, 'System (2) + Docker (2) + VMs (1) + User Scripts (1) + Custom (1)   4.8 MB', fill=T52, size=9.5)
 s.btn(676, 229, 66, 'Download', h=18, fill='rgba(76,175,80,.12)', stroke='rgba(76,175,80,.40)', color=GREEN, size=9)
 s.arrow(709, 276, 709, 250)
 s.note(26, 286, 'On disk the file is 2026-11-10.zip, with one folder per kind of log.')
@@ -617,18 +621,18 @@ s.rect(44, 18, 674, 20, fill='#1e1e1e', stroke='rgba(255,255,255,.14)')
 s.text(52, 31.5, 'Failed Login', size=10.5, weight='600')
 s.rect(726, 18, 22, 20, fill='rgba(255,255,255,.035)', stroke='rgba(255,255,255,.15)')
 s.i_trash(737, 28)
-s.text(26, 64.5, 'Pattern', fill=T45, size=10)
+s.text(26, 64.5, 'Pattern', fill=T52, size=10)
 s.field(88, 51, 598, 'Failed password|authentication failure|Unsuccessful login', mono=True)
 s.check(696, 55.5, on=True)
-s.text(712, 64.5, 'Regex', fill=T45, size=9.5)
-s.text(26, 90.5, 'Severity', fill=T45, size=10)
+s.text(712, 64.5, 'Regex', fill=T52, size=9.5)
+s.text(26, 90.5, 'Severity', fill=T52, size=10)
 s.select(88, 77, 120, 'Warning')
-s.text(226, 90.5, 'Cooldown', fill=T45, size=10)
+s.text(226, 90.5, 'Cooldown', fill=T52, size=10)
 s.select(286, 77, 150, '5 minutes')
-s.text(26, 114.5, 'Tags', fill=T45, size=10)
+s.text(26, 114.5, 'Tags', fill=T52, size=10)
 s.select(26, 121, 728, '+ Add MITRE technique...', color=T65)
 s.field(26, 145, 728, 'T1110, auth')
-s.text(26, 185.5, 'Sources', fill=T45, size=10)
+s.text(26, 185.5, 'Sources', fill=T52, size=10)
 for x, y, name, on in ((88, 176.5, 'Syslog', True), (156, 176.5, 'Dmesg', False), (218, 176.5, 'GraphQL API', False),
                        (314, 176.5, 'Nginx Errors', False), (415, 176.5, 'PHP Log', False), (488, 176.5, 'Libvirt', False),
                        (88, 194.5, 'Hosts nginx', False), (184, 194.5, 'App audit', False), (268, 194.5, 'nightly_rsync', False),
@@ -638,7 +642,7 @@ for x, y, name, on in ((88, 176.5, 'Syslog', True), (156, 176.5, 'Dmesg', False)
 s.line(88, 211.5, 754, 211.5, stroke='rgba(255,255,255,.07)')
 
 s.panel(14, 248, 752, 50)
-s.text(26, 267, '2026-11-11 14:02:36', fill=T45, size=9.5, mono=True)
+s.text(26, 267, '2026-11-11 14:02:36', fill=T52, size=9.5, mono=True)
 s.rect(144, 257, 58, 14, rx=2, fill='rgba(239,159,39,.14)', stroke=None)
 s.text(173, 267, 'WARNING', fill=WARN, size=8, anchor='middle', weight='600', ls=0.3)
 s.text(212, 267.5, 'Failed Login', size=10.5, weight='600')
@@ -646,12 +650,12 @@ s.rect(302, 257, 54, 14, rx=2, fill='rgba(244,125,66,.12)', stroke='rgba(244,125
 s.text(308, 267.2, 'T1110', fill=ACCENT, size=9, mono=True)
 s.i_ext(347, 264)
 s.line(366, 257, 366, 271, stroke='rgba(255,255,255,.12)')
-s.text(374, 267.5, 'syslog', fill=T45, size=10)
+s.text(374, 267.5, 'Syslog', fill=T52, size=10)
 s.rect(690, 255, 64, 18, fill='none', stroke=BORDER2)
 s.i_mute(702, 263.5)
 s.text(713, 267.5, 'Mute', fill=T85, size=9.5)
 s.caret(741, 262.5)
-s.text(26, 287, 'Nov 11 14:02:36 Raptor1 sshd[4121]: Failed password for root from 203.0.113.7 port 51122 ssh2', fill=T65, size=9.5, mono=True)
+s.text(26, 287, 'Nov 11 14:02:36 Tower sshd[4121]: Failed password for root from 203.0.113.7 port 51122 ssh2', fill=T65, size=9.5, mono=True)
 s.note(26, 320, 'A match raises an Unraid notification and adds a line to the history.')
 s.note(26, 338, 'Mute silences that rule for 1 hour, 24 hours, 7 days, or permanently.')
 s.arrow(452, 331, 698, 276)

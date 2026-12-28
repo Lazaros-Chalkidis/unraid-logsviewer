@@ -1,7 +1,7 @@
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -24,6 +24,12 @@ if (!function_exists('lv_bin')) {
 if (!function_exists('lv_cmd')) {
     function lv_cmd(string $name, string $args, int $seconds = 5): string {
         return lv_bin('timeout') . ' ' . $seconds . ' ' . lv_bin($name) . ' ' . $args;
+    }
+}
+
+if (!function_exists('lv_syslog')) {
+    function lv_syslog(string $message): void {
+        @exec(lv_bin('logger') . ' -t logsviewer ' . escapeshellarg($message));
     }
 }
 

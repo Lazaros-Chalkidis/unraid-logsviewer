@@ -1,7 +1,7 @@
 <?php
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -16,6 +16,7 @@ final class LogsViewerEndpoint
 
     private const HARD_MAX_LINES          = 5000;
     private const BACKREAD_CAP_BYTES      = 1048576;
+    private const DOCKER_CAP_BYTES        = 4194304;
     private const FORWARD_FALLBACK_CAP_BYTES = 1048576;
     private const COUNT_READ_BUF          = 1048576;
     private const COUNT_BUDGET_S          = 0.2;
@@ -27,60 +28,158 @@ final class LogsViewerEndpoint
     private const RATE_LIMIT_FILE         = '/tmp/logsviewer_cache/rl';
     private const RATE_LIMIT_MAX          = 60;
 
-    private const SYSTEM_LOGS = [
-        'syslog'          => '/var/log/syslog',
-        'syslog-previous' => '/boot/logs/syslog-previous',
-        'dmesg'           => '/var/log/dmesg',
-        'graphql-api.log' => '/var/log/graphql-api.log',
-        'nginx-error'     => '/var/log/nginx/error.log',
-        'phplog'          => '/var/log/phplog',
-        'libvirt'         => '/var/log/libvirt/libvirtd.log',
+    private const FONT_SIZES          = ['1.125rem' => 'Default', '1.25rem' => 'Large'];
+    private const LINE_LIMITS         = ['0' => 'Full log - Default', '200' => '200', '500' => '500', '800' => '800', '1500' => '1500'];
+    private const DEFAULT_SYSTEM_LOGS = 'syslog,dmesg,graphql-api.log,nginx-error';
+
+    private const NOTES = [
+        'Log is empty.',
+        'VM log is empty.',
+        'No log for today yet.',
+        'Log file not found or not readable.',
+        'Log exists but could not be read.',
+        'Docker did not answer in time.',
+        'Started. Nothing written yet.',
+        'Running. Nothing written yet.',
+        'Running in the foreground. The output is going to the User Scripts window, not to a file.',
+        'No log on disk. This script has not run in the background since the last boot, or its last run was in the foreground.',
     ];
 
-    private const SYSTEM_LOG_NAMES = [
-        'syslog'          => 'Syslog',
-        'syslog-previous' => 'Syslog Previous',
-        'dmesg'           => 'Dmesg',
-        'graphql-api.log' => 'GraphQL API',
-        'nginx-error'     => 'Nginx Errors',
-        'phplog'          => 'PHP Log',
-        'libvirt'         => 'Libvirt',
+    public const SETTINGS = [
+        'REFRESH_ENABLED'                  => ['1', 'switch'],
+        'REFRESH_INTERVAL'                 => ['10', ['3' => '3s', '5' => '5s', '10' => '10s - Default', '20' => '20s', '30' => '30s', '60' => '60s']],
+        'LOG_FONT_SIZE'                    => ['1.125rem', self::FONT_SIZES],
+        'LOG_BG_COLOR'                     => ['', 'color'],
+        'TAIL_LINES'                       => ['0', self::LINE_LIMITS],
+        'LOG_FONT_FAMILY'                  => ['system', ['system' => 'System Mono - Default', 'monospace' => 'Generic Monospace', 'jetbrains' => 'JetBrains Mono (web font)', 'fira' => 'Fira Code (web font)', 'sourcecodepro' => 'Source Code Pro (web font)', 'ibmplex' => 'IBM Plex Mono (web font)']],
+        'THEME_PRESET'                     => ['default', ['default' => 'Default - Current', 'terminal' => 'Terminal', 'dim' => 'Dim', 'contrast' => 'High Contrast', 'midnight' => 'Midnight', 'ocean' => 'Ocean', 'monokai' => 'Monokai']],
+        'HIGHLIGHT_ENABLED'                => ['1', 'switch'],
+        'HIGHLIGHT_MODE'                   => ['full', ['full' => 'Full - Default', 'keywords' => 'Keywords only']],
+        'SYNTAX_HIGHLIGHTING'              => ['0', 'switch'],
+        'SYNTAX_ENGINE'                    => ['hljs', ['hljs' => 'Highlight.js - Default', 'prism' => 'Prism']],
+        'SEARCH_ENABLED'                   => ['0', 'switch'],
+        'SEARCH_HIGHLIGHT'                 => ['0', 'switch'],
+        'AUTO_SCROLL_DEFAULT'              => ['1', ['1' => 'On - Default', '0' => 'Off']],
+        'PAUSE_ON_HOVER'                   => ['0', 'switch'],
+        'SHOW_BADGES'                      => ['1', 'switch'],
+        'SHOW_TOTAL_LINES'                 => ['1', 'switch'],
+        'SHOW_TIMESTAMP'                   => ['1', 'switch'],
+        'SHOW_FILTER_DROPDOWN'             => ['1', 'switch'],
+        'SHOW_TOAST'                       => ['1', 'switch'],
+        'EXPORT_FORMAT'                    => ['log', ['log' => '.log - Default', 'txt' => '.txt', 'json' => '.json']],
+        'EXPORT_INCLUDE_TIMESTAMP'         => ['1', 'switch'],
+        'TOOL_LOG_FONT_SIZE'               => ['1.125rem', self::FONT_SIZES],
+        'TOOL_TAIL_LINES'                  => ['0', self::LINE_LIMITS],
+        'TOOL_REFRESH_ENABLED'             => ['1', 'switch'],
+        'TOOL_REFRESH_SECS'                => ['5', ['3' => '3 seconds', '5' => '5 seconds - Default', '10' => '10 seconds', '20' => '20 seconds']],
+        'TOOL_EXPORT_FORMAT'               => ['txt', ['txt' => 'Plain text (.log) - Default', 'json' => 'JSON (.json)', 'csv' => 'CSV (.csv)']],
+        'TOOL_AUTO_SCROLL'                 => ['1', 'switch'],
+        'TOOL_PAUSE_ON_HOVER'              => ['1', 'switch'],
+        'DASH_ENABLED_SYSTEM_LOGS'         => [self::DEFAULT_SYSTEM_LOGS, 'system'],
+        'DASH_ENABLED_DOCKER_CONTAINERS'   => ['', 'docker'],
+        'DASH_ENABLED_VMS'                 => ['', 'vm'],
+        'DASH_ENABLED_USER_SCRIPTS'        => ['', 'script'],
+        'DASH_ENABLED_CUSTOM_LOGS'         => ['', 'custom'],
+        'TOOL_ENABLED_SYSTEM_LOGS'         => [self::DEFAULT_SYSTEM_LOGS, 'system'],
+        'TOOL_ENABLED_DOCKER_CONTAINERS'   => ['', 'docker'],
+        'TOOL_ENABLED_VMS'                 => ['', 'vm'],
+        'TOOL_ENABLED_USER_SCRIPTS'        => ['', 'script'],
+        'TOOL_ENABLED_CUSTOM_LOGS'         => ['', 'custom'],
+        'BACKUP_ENABLED'                   => ['0', 'switch'],
+        'BACKUP_RETENTION'                 => ['3', ['1' => '1 Month', '2' => '2 Months', '3' => '3 Months - Default', '4' => '4 Months', '5' => '5 Months', '6' => '6 Months']],
+        'BACKUP_STORAGE'                   => ['/mnt/user/appdata/Logs-Viewer-Backup', 'folder'],
+        'BACKUP_SCHEDULE'                  => ['23', ['23' => '23:59 - Default', '0' => '00:00', '2' => '02:00', '4' => '04:00', '6' => '06:00']],
+        'BACKUP_INTERVAL_DAYS'             => ['1', ['1' => 'Every day - Default', '2' => 'Every 2 days', '3' => 'Every 3 days', '4' => 'Every 4 days']],
+        'BACKUP_ENABLED_SYSTEM_LOGS'       => ['', 'system'],
+        'BACKUP_ENABLED_DOCKER_CONTAINERS' => ['', 'docker'],
+        'BACKUP_ENABLED_VMS'               => ['', 'vm'],
+        'BACKUP_ENABLED_USER_SCRIPTS'      => ['', 'script'],
+        'BACKUP_ENABLED_CUSTOM_LOGS'       => ['', 'custom'],
+        'ALERTS_ENABLED'                   => ['0', 'switch'],
+        'ALERTS_INTERVAL'                  => ['2', ['1' => 'Every 1 minute', '2' => 'Every 2 minutes - Default', '5' => 'Every 5 minutes']],
     ];
 
-    public const DEFAULT_SYSTEM_LOGS = ['syslog', 'dmesg', 'graphql-api.log', 'nginx-error'];
-
-    private const CUSTOM_PATHS_FILE   = '/boot/config/plugins/logsviewer/custom-paths.json';
+    public const CUSTOM_PATHS_FILE    = '/boot/config/plugins/logsviewer/custom-paths.json';
     private const USER_SCRIPTS_DIR    = '/boot/config/plugins/user.scripts/scripts';
     private const USER_SCRIPTS_TMP    = '/tmp/user.scripts/tmpScripts';
+    public const ALERT_RULES_FILE     = '/boot/config/plugins/logsviewer/alerts-rules.json';
     private const ALERT_MUTES_FILE    = '/boot/config/plugins/logsviewer/alert-mutes.json';
     private const CFG_FILE            = '/boot/config/plugins/logsviewer/logsviewer.cfg';
-    private const ALERTS_SCAN_LOCK    = '/tmp/logsviewer_cache/alerts-scan.lock';
     private const ALERTS_SCAN_SCRIPT  = '/usr/local/emhttp/plugins/logsviewer/include/logsviewer-alerts-scan.php';
-    private const ALLOWED_CUSTOM_PREFIXES = ['/var/log/', '/mnt/user/', '/mnt/cache/'];
 
     public function __construct()
     {
         if (lv_cache_dir() === null) $this->json(['error' => 'Cache folder not usable'], 503);
     }
 
-    public static function atomicWrite(string $path, string $data, int $newFileMode = 0644): bool
+    private static function writeTemp(string $path, string $data, int $newFileMode = 0644): ?string
     {
         $dir = dirname($path);
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true)) return false;
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true)) return null;
 
         $mode = is_file($path) ? (@fileperms($path) & 0777) : $newFileMode;
         $tmp  = $path . '.' . getmypid() . '.tmp';
 
-        if (@file_put_contents($tmp, $data, LOCK_EX) === false) { @unlink($tmp); return false; }
+        if (@file_put_contents($tmp, $data, LOCK_EX) === false) { @unlink($tmp); return null; }
         @chmod($tmp, $mode);
-        if (!@rename($tmp, $path)) { @unlink($tmp); return false; }
-        return true;
+        return $tmp;
     }
 
-    public static function writeIfChanged(string $path, string $data, ?string $ifMissing = null): bool
+    private static function atomicWrite(string $path, string $data, int $newFileMode = 0644): bool
     {
-        $current = is_file($path) ? @file_get_contents($path) : $ifMissing;
-        return $current === $data || self::atomicWrite($path, $data);
+        $tmp = self::writeTemp($path, $data, $newFileMode);
+        if ($tmp === null) return false;
+        if (@rename($tmp, $path)) return true;
+        @unlink($tmp);
+        return false;
+    }
+
+    public static function writeAll(array $files): bool
+    {
+        $old = $new = $done = [];
+        $ok  = true;
+        foreach ($files as $path => $data) {
+            $old[$path] = is_file($path) ? @file_get_contents($path) : null;
+            if ($old[$path] === $data) continue;
+            $new[$path] = $data === null ? '' : self::writeTemp($path, $data);
+            $ok = $old[$path] !== false && $new[$path] !== null;
+            if (!$ok) break;
+        }
+        foreach ($ok ? $new : [] as $path => $tmp) {
+            $ok = $tmp === '' ? @unlink($path) : @rename($tmp, $path);
+            if (!$ok) break;
+            $done[] = $path;
+        }
+        if ($ok) return true;
+
+        foreach (array_filter($new) as $tmp) @unlink($tmp);
+        foreach ($done as $path) $old[$path] === null ? @unlink($path) : self::atomicWrite($path, $old[$path]);
+        return false;
+    }
+
+    public static function readCfg(): array
+    {
+        return array_filter(parse_plugin_cfg('logsviewer', true) ?: [], 'is_string');
+    }
+
+    private static function hexColor(string $value): string
+    {
+        if (!preg_match('/^#?([0-9a-f]{3}|[0-9a-f]{6})$/iD', trim($value), $m)) return '';
+        return '#' . strtolower(strlen($m[1]) === 3 ? preg_replace('/./', '$0$0', $m[1]) : $m[1]);
+    }
+
+    public static function settings(array $cfg): array
+    {
+        $clean = [];
+        foreach (self::SETTINGS as $key => [$default, $type]) {
+            $value = $cfg[$key] ?? $default;
+            if (is_array($type))        $clean[$key] = isset($type[$value]) ? $value : $default;
+            elseif ($type === 'switch') $clean[$key] = $value === '1' ? '1' : '0';
+            elseif ($type === 'color')  $clean[$key] = self::hexColor($value);
+            elseif ($type === 'folder') $clean[$key] = self::backupPath($value) ?? $value;
+            else                        $clean[$key] = self::cleanSources($type, $value);
+        }
+        return $clean;
     }
 
     public static function cfgToIni(array $cfg): string
@@ -104,7 +203,7 @@ final class LogsViewerEndpoint
     private static function validSource(string $category, string $key): bool
     {
         switch ($category) {
-            case 'system': return isset(self::SYSTEM_LOGS[$key]) || self::validSource('custom', $key) || self::validSource('script', $key);
+            case 'system': return isset(LV_SYSTEM_LOGS[$key]) || self::validSource('custom', $key) || self::validSource('script', $key);
             case 'docker': return preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/', $key) === 1;
             case 'vm':     return self::storableName($key);
             case 'script': return strncmp($key, 'script:', 7) === 0 && strpos($key, '..') === false && self::storableName(substr($key, 7));
@@ -147,18 +246,6 @@ final class LogsViewerEndpoint
         return self::atomicWrite(self::CFG_FILE, self::cfgToIni($cfg));
     }
 
-    private static function isAllowedCustomPath(string $path): bool
-    {
-        if ($path === '' || $path[0] !== '/') return false;
-        if (strpos($path, '..') !== false) return false;
-        $real = @realpath($path);
-        $check = ($real !== false) ? $real : $path;
-        foreach (self::ALLOWED_CUSTOM_PREFIXES as $prefix) {
-            if (strpos($check, $prefix) === 0) return true;
-        }
-        return false;
-    }
-
     private static function customKey(string $label): string
     {
         $slug = strtolower(trim($label));
@@ -166,6 +253,24 @@ final class LogsViewerEndpoint
         $slug = trim((string)$slug, '-');
         if ($slug === '') $slug = 'custom';
         return 'custom:' . $slug;
+    }
+
+    private static function customEntries(): array
+    {
+        $entries = is_file(self::CUSTOM_PATHS_FILE) ? @json_decode((string)@file_get_contents(self::CUSTOM_PATHS_FILE), true) : null;
+        $clean   = [];
+        foreach (is_array($entries) ? $entries : [] as $e) {
+            if (!is_array($e) || !is_scalar($e['label'] ?? null) || !is_scalar($e['path'] ?? null)) continue;
+            if ((string)$e['label'] !== '') $clean[] = ['label' => (string)$e['label'], 'path' => (string)$e['path']];
+        }
+        return $clean;
+    }
+
+    public static function customLogLabels(): array
+    {
+        $labels = [];
+        foreach (self::customEntries() as $e) $labels[self::customKey($e['label'])] ??= $e['label'];
+        return $labels;
     }
 
     private function getUserScriptLogs(): array
@@ -234,29 +339,19 @@ final class LogsViewerEndpoint
 
     private function getCustomLogs(): array
     {
-        if (!is_file(self::CUSTOM_PATHS_FILE)) return [];
-        $entries = @json_decode((string)@file_get_contents(self::CUSTOM_PATHS_FILE), true);
-        if (!is_array($entries)) return [];
         $out = [];
-        $seenKeys = [];
-        foreach ($entries as $e) {
-            if (!is_array($e)) continue;
-            $label = (string)($e['label'] ?? '');
-            $raw   = (string)($e['path']  ?? '');
-            $path  = lv_expand_date_path($raw);
-            if ($label === '' || $path === '' || !self::isAllowedCustomPath($path)) continue;
-            $key = self::customKey($label);
-
-            if (isset(self::SYSTEM_LOGS[$key]) || isset($seenKeys[$key])) continue;
-            $seenKeys[$key] = true;
-            $out[] = ['key' => $key, 'label' => $label, 'path' => $path, 'dated' => $path !== $raw];
+        foreach (self::customEntries() as $e) {
+            $path = lv_expand_date_path($e['path']);
+            $key  = self::customKey($e['label']);
+            if (isset($out[$key]) || !lv_log_path_allowed($path)) continue;
+            $out[$key] = ['key' => $key, 'label' => $e['label'], 'path' => $path, 'dated' => $path !== $e['path']];
         }
-        return $out;
+        return array_values($out);
     }
 
     private function resolveSystemLogPath(string $label): ?string
     {
-        if (isset(self::SYSTEM_LOGS[$label])) return self::SYSTEM_LOGS[$label];
+        if (isset(LV_SYSTEM_LOGS[$label])) return LV_SYSTEM_LOGS[$label][1];
         if (strpos($label, 'custom:') === 0) {
             foreach ($this->getCustomLogs() as $c) {
                 if ($c['key'] === $label) return $c['path'];
@@ -272,7 +367,7 @@ final class LogsViewerEndpoint
 
     private function resolveSystemLogName(string $label): string
     {
-        if (isset(self::SYSTEM_LOG_NAMES[$label])) return self::SYSTEM_LOG_NAMES[$label];
+        if (isset(LV_SYSTEM_LOGS[$label])) return LV_SYSTEM_LOGS[$label][0];
         if (strpos($label, 'custom:') === 0) {
             foreach ($this->getCustomLogs() as $c) {
                 if ($c['key'] === $label) return $c['label'];
@@ -295,10 +390,7 @@ final class LogsViewerEndpoint
 
     private function getCfg(): array
     {
-        if ($this->_cfgCache === null) {
-            $this->_cfgCache = parse_plugin_cfg('logsviewer', true);
-        }
-        return $this->_cfgCache;
+        return $this->_cfgCache ??= self::readCfg();
     }
 
     public static function dockerStates(): array
@@ -348,7 +440,7 @@ final class LogsViewerEndpoint
     public static function generateNonce(): string
     {
         if (lv_cache_dir() === null) {
-            @exec(lv_bin('logger') . ' -t logsviewer ' . escapeshellarg('logsviewer_cache in /tmp is not a folder owned by root, not used'));
+            lv_syslog('logsviewer_cache in /tmp is not a folder owned by root, not used');
             return '';
         }
         $file = self::NONCE_FILE;
@@ -449,7 +541,6 @@ final class LogsViewerEndpoint
             'discover_sources'      => fn() => $this->replyDiscoverSources(),
             'list_backups'          => fn() => $this->replyListBackups(),
             'get_alert_rules'       => fn() => $this->replyAlertRules(),
-            'check_alert_regex'     => fn() => $this->replyCheckAlertRegex(),
             'get_alert_history'     => fn() => $this->replyAlertHistory(),
             'clear_alert_history'   => fn() => $this->replyClearAlertHistory(),
             'run_alerts_scan'       => fn() => $this->replyRunAlertsScan(),
@@ -489,21 +580,16 @@ final class LogsViewerEndpoint
         self::migrateLegacySources($cfg);
     }
 
-    private static function csvToArray(string $csv): array
+    public static function csvToArray(string $csv): array
     {
         return array_values(array_filter(array_map('trim', explode(',', $csv)), fn($v) => $v !== ''));
     }
 
-    public static function enabledSystemLogs(array $cfg, string $key): array
-    {
-        if (!array_key_exists($key, $cfg)) return self::DEFAULT_SYSTEM_LOGS;
-        return self::csvToArray((string)($cfg[$key] ?? ''));
-    }
-
     private function getEnabledSystem(array &$cfg, string $context): array
     {
+        $key = ($context === 'tool') ? 'TOOL_ENABLED_SYSTEM_LOGS' : 'DASH_ENABLED_SYSTEM_LOGS';
         if ($context === 'dash') $this->migrateDashIfNeeded($cfg);
-        return self::enabledSystemLogs($cfg, $context === 'tool' ? 'TOOL_ENABLED_SYSTEM_LOGS' : 'DASH_ENABLED_SYSTEM_LOGS');
+        return $this->csvToArray($cfg[$key] ?? self::SETTINGS[$key][0]);
     }
 
     private function getEnabledDocker(array &$cfg, string $context): array
@@ -558,11 +644,11 @@ final class LogsViewerEndpoint
         $enabledCustom = $this->getEnabledCustom($cfg, $context);
 
         $systemLogs = [];
-        foreach (self::SYSTEM_LOGS as $key => $path) {
+        foreach (LV_SYSTEM_LOGS as $key => [$name, $path]) {
             $exists       = is_file($path) && is_readable($path);
             $systemLogs[] = [
                 'key'     => $key,
-                'name'    => self::SYSTEM_LOG_NAMES[$key] ?? $key,
+                'name'    => $name,
                 'path'    => $path,
                 'exists'  => $exists,
                 'size'    => $exists ? (int)@filesize($path) : 0,
@@ -797,6 +883,11 @@ final class LogsViewerEndpoint
         $this->json($rows, 200);
     }
 
+    private static function note(string $text): string
+    {
+        return in_array($text, self::NOTES, true) ? $text : '';
+    }
+
     private function fetchSystemLogs(array $cfg, string $context, ?string $singleSource = null): array
     {
         $labels   = $this->getEnabledSystem($cfg, $context);
@@ -827,6 +918,7 @@ final class LogsViewerEndpoint
                 'display_name' => $this->resolveSystemLogName($label),
                 'status'       => 'idle',
                 'log'          => htmlspecialchars(trim($text), ENT_QUOTES, 'UTF-8'),
+                'note'         => self::note($text),
                 'total_lines'  => $total,
                 'shown_lines'  => $this->countLinesInText($text),
                 'max_lines'    => $maxLines,
@@ -879,6 +971,7 @@ final class LogsViewerEndpoint
                 'display_name' => $s['label'],
                 'status'       => $state,
                 'log'          => htmlspecialchars(trim($text), ENT_QUOTES, 'UTF-8'),
+                'note'         => self::note($text),
                 'total_lines'  => $total,
                 'shown_lines'  => $this->countLinesInText($text),
                 'max_lines'    => $maxLines,
@@ -925,6 +1018,7 @@ final class LogsViewerEndpoint
                 'display_name' => $this->resolveSystemLogName($label),
                 'status'       => 'idle',
                 'log'          => htmlspecialchars(trim($text), ENT_QUOTES, 'UTF-8'),
+                'note'         => self::note($text),
                 'total_lines'  => $total,
                 'shown_lines'  => $this->countLinesInText($text),
                 'max_lines'    => $maxLines,
@@ -969,19 +1063,19 @@ final class LogsViewerEndpoint
         }
 
         foreach ($procs as $i => $proc) {
-            $rawLog = (string)@stream_get_contents($pipes[$i][1]);
+            $rawLog = $this->readDockerTail($pipes[$i][1]);
             @fclose($pipes[$i][1]);
             @fclose($pipes[$i][2]);
             if (@proc_close($proc) === 124) $rawLog = 'Docker did not answer in time.';
 
             $rawLog = $this->forceValidUtf8($rawLog);
-            if ($normTs) $rawLog = $this->normalizeDockerTimestamps($rawLog);
             $container = $validContainers[$i];
             $rows[] = [
                 'name'         => $container,
                 'display_name' => $container,
                 'status'       => $containerStates[$container] ?? 'unknown',
                 'log'          => htmlspecialchars(trim($rawLog), ENT_QUOTES, 'UTF-8'),
+                'note'         => self::note($rawLog),
                 'total_lines'  => $this->countLinesInText($rawLog),
                 'shown_lines'  => $this->countLinesInText($rawLog),
                 'max_lines'    => $maxLines,
@@ -993,32 +1087,20 @@ final class LogsViewerEndpoint
         return $rows;
     }
 
-    private function normalizeDockerTimestamps(string $raw): string
+    private function readDockerTail($pipe): string
     {
-        if ($raw === '') return $raw;
-        $offset = $this->systemTzOffsetSeconds();
-        $out    = [];
-        foreach (explode("\n", $raw) as $line) {
-            if ($line === '') { $out[] = $line; continue; }
-
-            if (preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})\s(.*)$/s', $line, $m)) {
-                $epoch = strtotime($m[1] . $m[2]);
-                if ($epoch !== false) {
-                    $out[] = gmdate('M j H:i:s', $epoch + $offset) . ' ' . $m[3];
-                    continue;
-                }
-            }
-            $out[] = $line;
+        $data = '';
+        while (!feof($pipe)) {
+            $data .= (string)@fread($pipe, 65536);
+            if (strlen($data) > 2 * self::DOCKER_CAP_BYTES) $data = substr($data, -self::DOCKER_CAP_BYTES - 1);
         }
-        return implode("\n", $out);
+        return strlen($data) > self::DOCKER_CAP_BYTES ? self::dropCutLine(substr($data, -self::DOCKER_CAP_BYTES - 1)) : $data;
     }
 
-    private function systemTzOffsetSeconds(): int
+    private static function dropCutLine(string $text): string
     {
-        $z = trim((string)@shell_exec(lv_bin('date') . ' +%z 2>/dev/null'));
-        if (!preg_match('/^([+-])(\d{2})(\d{2})$/', $z, $m)) return 0;
-        $sec = ((int)$m[2]) * 3600 + ((int)$m[3]) * 60;
-        return ($m[1] === '-') ? -$sec : $sec;
+        $cut = strpos($text, "\n");
+        return $cut === false || trim(substr($text, $cut)) === '' ? $text : substr($text, $cut + 1);
     }
 
     private function fetchVmLogs(array $cfg, string $context, ?string $singleSource = null): array
@@ -1057,6 +1139,7 @@ final class LogsViewerEndpoint
                 'display_name' => $vmName,
                 'status'       => $vmStates[$vmName] ?? 'unknown',
                 'log'          => htmlspecialchars(trim($text), ENT_QUOTES, 'UTF-8'),
+                'note'         => $fh === null ? 'No log file for VM: {name}' : self::note($text),
                 'total_lines'  => $total,
                 'shown_lines'  => $this->countLinesInText($text),
                 'max_lines'    => $maxLines,
@@ -1066,6 +1149,24 @@ final class LogsViewerEndpoint
         }
 
         return $rows;
+    }
+
+    private static function backupContents(string $file): ?array
+    {
+        $contents = ['system' => 0, 'docker' => 0, 'vms' => 0, 'scripts' => 0, 'custom' => 0];
+        if (!is_file($file)) return null;
+        if (!class_exists('\ZipArchive')) return $contents;
+
+        $za = new \ZipArchive();
+        if ($za->open($file, \ZipArchive::RDONLY) !== true) return null;
+        $own = true;
+        for ($i = 0; $own && $i < $za->numFiles; $i++) {
+            $entry = (string)$za->getNameIndex($i, \ZipArchive::FL_ENC_RAW);
+            $own   = preg_match('#^(system|docker|vms|scripts|custom)/([^/]+\.log)?$#D', $entry, $m) === 1;
+            if ($own && isset($m[2])) $contents[$m[1]]++;
+        }
+        $za->close();
+        return $own && array_sum($contents) > 0 ? $contents : null;
     }
 
     private function replyListBackups(): void
@@ -1079,34 +1180,17 @@ final class LogsViewerEndpoint
 
         $backupDir = rtrim($storagePath, '/');
         $backups = [];
-        foreach (glob($backupDir . '/*.zip') as $file) {
-            $name = basename($file, '.zip');
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $name)) continue;
-
-            $contents = ['system' => 0, 'docker' => 0, 'vms' => 0, 'scripts' => 0, 'custom' => 0];
-            if (class_exists('\ZipArchive')) {
-                $za = new \ZipArchive();
-                if ($za->open($file, \ZipArchive::RDONLY) === true) {
-                    for ($i = 0; $i < $za->numFiles; $i++) {
-                        $entry = (string)$za->getNameIndex($i);
-                        if (str_starts_with($entry, 'system/') && !str_ends_with($entry, '/')) $contents['system']++;
-                        elseif (str_starts_with($entry, 'docker/') && !str_ends_with($entry, '/')) $contents['docker']++;
-                        elseif (str_starts_with($entry, 'vms/') && !str_ends_with($entry, '/')) $contents['vms']++;
-                        elseif (str_starts_with($entry, 'scripts/') && !str_ends_with($entry, '/')) $contents['scripts']++;
-                        elseif (str_starts_with($entry, 'custom/') && !str_ends_with($entry, '/')) $contents['custom']++;
-                    }
-                    $za->close();
-                }
-            }
-
+        foreach (@scandir($backupDir, SCANDIR_SORT_DESCENDING) ?: [] as $name) {
+            if (!preg_match('/^(\d{4}-\d{2}-\d{2})\.zip$/D', $name, $m)) continue;
+            $contents = self::backupContents($backupDir . '/' . $name);
+            if ($contents === null) continue;
             $backups[] = [
-                'date'     => $name,
-                'size'     => (int)@filesize($file),
+                'date'     => $m[1],
+                'size'     => (int)@filesize($backupDir . '/' . $name),
                 'contents' => $contents,
             ];
         }
 
-        usort($backups, fn($a, $b) => strcmp($b['date'], $a['date']));
         $this->json(['backups' => $backups]);
     }
 
@@ -1125,11 +1209,9 @@ final class LogsViewerEndpoint
             exit('Storage not configured');
         }
 
-        $backupDir = rtrim($storagePath, '/');
-        $file      = $backupDir . '/' . $date . '.zip';
-
-        $real = @realpath($file);
-        if ($real === false || !is_file($real) || strncmp($real, $backupDir, strlen($backupDir)) !== 0) {
+        $backupDir = (string)@realpath($storagePath);
+        $real      = @realpath($backupDir . '/' . $date . '.zip');
+        if ($backupDir === '' || $real === false || strncmp($real, $backupDir . '/', strlen($backupDir) + 1) !== 0 || self::backupContents($real) === null) {
             http_response_code(404);
             exit('Backup not found');
         }
@@ -1144,31 +1226,14 @@ final class LogsViewerEndpoint
 
     private function replyAlertRules(): void
     {
-        $path = '/boot/config/plugins/logsviewer/alerts-rules.json';
-        $rules = is_file($path) ? @json_decode((string)@file_get_contents($path), true) : [];
-        $this->json(['rules' => is_array($rules) ? $rules : []]);
+        self::loadAlertsLib();
+        $this->json(['rules' => lv_alert_load_rules(self::ALERT_RULES_FILE)]);
     }
 
-    private static function loadAlertsLib(): void
+    public static function loadAlertsLib(): void
     {
         defined('LV_SCAN_LIBRARY_ONLY') || define('LV_SCAN_LIBRARY_ONLY', true);
         require_once self::ALERTS_SCAN_SCRIPT;
-    }
-
-    private function replyCheckAlertRegex(): void
-    {
-        $raw = $_GET['patterns'] ?? null;
-        $patterns = is_string($raw) ? json_decode($raw, true) : null;
-        if (!is_array($patterns)) {
-            $this->json(['error' => 'Invalid request'], 400);
-        }
-
-        self::loadAlertsLib();
-        $invalid = [];
-        foreach (array_values($patterns) as $i => $pattern) {
-            if (!is_string($pattern) || lv_alert_regex($pattern) === null) $invalid[] = $i;
-        }
-        $this->json(['invalid' => $invalid]);
     }
 
     private function replyAlertHistory(): void
@@ -1189,72 +1254,52 @@ final class LogsViewerEndpoint
 
     private function replyRunAlertsScan(): void
     {
-
-        $lockPath = self::ALERTS_SCAN_LOCK;
-        $fh = @fopen($lockPath, 'c');
-        if ($fh === false) {
-            $this->json(['error' => 'Could not create scan lock'], 500);
-        }
-        if (!@flock($fh, LOCK_EX | LOCK_NB)) {
-            @fclose($fh);
-            $this->json(['busy' => true, 'message' => 'A scan is already running. Try again in a moment.'], 409);
-        }
-
         $phpBin = '';
         foreach (['/usr/bin/php', '/usr/local/bin/php', '/usr/local/emhttp/plugins/dynamix/scripts/php'] as $candidate) {
             if (is_executable($candidate)) { $phpBin = $candidate; break; }
         }
-        if ($phpBin === '') {
-            @flock($fh, LOCK_UN); @fclose($fh);
-            $this->json(['error' => 'PHP binary not found'], 500);
-        }
+        if ($phpBin === '') $this->json(['error' => 'PHP binary not found'], 500);
 
         $script = self::ALERTS_SCAN_SCRIPT;
-        if (!is_file($script)) {
-            @flock($fh, LOCK_UN); @fclose($fh);
-            $this->json(['error' => 'Scan script not found'], 500);
+        if (!is_file($script)) $this->json(['error' => 'Scan script not found'], 500);
+
+        $out = [];
+        $rc  = 1;
+        @exec(escapeshellarg($phpBin) . ' -f ' . escapeshellarg($script) . ' 2>/dev/null', $out, $rc);
+        $result = trim(implode('', $out));
+
+        if ($rc === 0 && $result === 'busy') {
+            $this->json(['busy' => true, 'message' => 'A scan is already running. Try again in a moment.'], 409);
         }
-
-        $cmd = escapeshellcmd($phpBin) . ' -f ' . escapeshellarg($script) . ' 2>/dev/null';
-
-        @flock($fh, LOCK_UN); @fclose($fh);
-
-        $count = (int)trim((string)@shell_exec($cmd));
-        $this->json(['success' => true, 'new_alerts' => $count]);
+        if ($rc !== 0 || !ctype_digit($result)) {
+            lv_syslog("alert scan failed, exit code {$rc}");
+            $this->json(['error' => 'Scan failed'], 500);
+        }
+        $this->json(['success' => true, 'new_alerts' => (int)$result]);
     }
 
-    private function loadAlertMutes(): array
+    private static function loadAlertMutes(): array
     {
-        if (!is_file(self::ALERT_MUTES_FILE)) return [];
-        $data = @json_decode((string)@file_get_contents(self::ALERT_MUTES_FILE), true);
-        if (!is_array($data)) return [];
-        $now = time();
-        $changed = false;
-        foreach ($data as $rid => $info) {
-            if (!is_array($info)) { unset($data[$rid]); $changed = true; continue; }
-            $exp = $info['expires'] ?? null;
-            if ($exp === 'permanent') continue;
-            if (!is_numeric($exp) || (int)$exp <= $now) {
-                unset($data[$rid]);
-                $changed = true;
-            }
-        }
-        if ($changed) {
-            $this->saveAlertMutes($data);
-        }
-        return $data;
+        self::loadAlertsLib();
+        return lv_alert_load_active_mutes(self::ALERT_MUTES_FILE);
     }
 
-    private function saveAlertMutes(array $mutes): void
+    private static function saveAlertMutes(array $mutes): bool
     {
         $json = json_encode($mutes, JSON_PRETTY_PRINT);
-        if ($json === false) return;
-        self::atomicWrite(self::ALERT_MUTES_FILE, $json);
+        return $json !== false && self::atomicWrite(self::ALERT_MUTES_FILE, $json);
+    }
+
+    public static function dropOrphanMutes(array $rules): void
+    {
+        $mutes = self::loadAlertMutes();
+        $kept  = array_intersect_key($mutes, array_flip(array_column($rules, 'id')));
+        if (count($kept) < count($mutes)) self::saveAlertMutes($kept);
     }
 
     private function replyAlertMutes(): void
     {
-        $this->json(['mutes' => $this->loadAlertMutes()]);
+        $this->json(['mutes' => self::loadAlertMutes()]);
     }
 
     private function replySetAlertMute(): void
@@ -1271,13 +1316,18 @@ final class LogsViewerEndpoint
             $this->json(['error' => 'Invalid duration'], 400);
         }
 
-        $mutes = $this->loadAlertMutes();
+        self::loadAlertsLib();
+        if (!in_array($ruleId, array_column(lv_alert_load_rules(self::ALERT_RULES_FILE), 'id'), true)) {
+            $this->json(['error' => 'Rule not found'], 404);
+        }
+
+        $mutes = self::loadAlertMutes();
         if ($duration === 'permanent') {
             $mutes[$ruleId] = ['expires' => 'permanent', 'created' => time()];
         } else {
             $mutes[$ruleId] = ['expires' => time() + $allowedDurations[$duration], 'created' => time()];
         }
-        $this->saveAlertMutes($mutes);
+        if (!self::saveAlertMutes($mutes)) $this->json(['error' => 'Mute not saved'], 500);
         $this->json(['muted' => true, 'rule_id' => $ruleId, 'duration' => $duration]);
     }
 
@@ -1287,10 +1337,10 @@ final class LogsViewerEndpoint
         if ($ruleId === '' || !preg_match('/^[A-Za-z0-9_.-]{1,64}$/', $ruleId)) {
             $this->json(['error' => 'Invalid rule_id'], 400);
         }
-        $mutes = $this->loadAlertMutes();
+        $mutes = self::loadAlertMutes();
         if (isset($mutes[$ruleId])) {
             unset($mutes[$ruleId]);
-            $this->saveAlertMutes($mutes);
+            if (!self::saveAlertMutes($mutes)) $this->json(['error' => 'Mute not removed'], 500);
         }
         $this->json(['unmuted' => true, 'rule_id' => $ruleId]);
     }
@@ -1369,29 +1419,20 @@ final class LogsViewerEndpoint
             return implode("\n", array_slice($all, -$lines));
         }
 
-        $pos = $snapSize; $readBytes = 0; $carry = ''; $collected = [];
-        while ($pos > 0 && count($collected) <= $lines) {
-            $take = min(8192, $pos); $pos -= $take;
-            if (@fseek($fh, $pos, SEEK_SET) !== 0) break;
-            $data = fread($fh, $take);
-            if ($data === false) return "Log exists but could not be read.";
-            $readBytes += $take;
-            $block  = $data . $carry;
-            $norm   = str_replace(["\r\n", "\r"], "\n", $block);
-            $parts  = explode("\n", $norm);
-            $carry  = array_shift($parts) ?? '';
-            if ($parts) {
-                $collected = array_merge($parts, $collected);
-                if (count($collected) > $lines + 10) $collected = array_slice($collected, -($lines + 10));
-            }
-            if ($readBytes >= self::BACKREAD_CAP_BYTES) break;
+        $pos = $snapSize; $found = 0; $blocks = [];
+        while ($pos > 0 && $found <= $lines && $snapSize - $pos < self::BACKREAD_CAP_BYTES) {
+            $take  = min(8192, $pos);
+            $pos  -= $take;
+            $block = @fseek($fh, $pos) === 0 ? fread($fh, $take) : false;
+            if ($block === false) return "Log exists but could not be read.";
+            $found   += substr_count($block, "\n");
+            $blocks[] = $block;
         }
 
-        if ($pos === 0 && $carry !== '') array_unshift($collected, $carry);
-
-        while ($collected && end($collected) === '') array_pop($collected);
-        if (!$collected) return "Log is empty.";
-        return implode("\n", array_slice($collected, -$lines));
+        $text = implode('', array_reverse($blocks));
+        if ($pos > 0) $text = self::dropCutLine($text);
+        $all = explode("\n", rtrim(str_replace(["\r\n", "\r"], "\n", $text), "\n"));
+        return $all === [''] ? "Log is empty." : implode("\n", array_slice($all, -$lines));
     }
 
     private function safeVmLogPath(string $vmName): ?string
@@ -1506,6 +1547,7 @@ final class LogsViewerEndpoint
             (string)($cfg[$scriptKey] ?? ''),
             (string)($cfg[$onKey] ?? ''),
             (string)($cfg[$secsKey] ?? ''),
+            (string)$this->getMaxLines($cfg),
         ]));
     }
 
@@ -1514,18 +1556,19 @@ final class LogsViewerEndpoint
     private function cacheGet(array $cfg, int $cacheMs): ?string
     {
         $path = $this->cachePath($this->cacheKey($cfg));
-        $st = @stat($path);
-        if (!is_array($st) || !isset($st['mtime'])) return null;
-        if ((int)round((microtime(true) - (float)$st['mtime']) * 1000) > $cacheMs) return null;
-        $json = @file_get_contents($path);
-        return ($json === false || $json === '') ? null : $json;
+        $fh   = is_file($path) ? @fopen($path, 'rb') : false;
+        if (!$fh) return null;
+        $age  = (microtime(true) - (float)fgets($fh)) * 1000;
+        $json = $age >= 0 && $age <= $cacheMs ? (string)stream_get_contents($fh) : '';
+        fclose($fh);
+        return $json === '' ? null : $json;
     }
 
     private function cachePut(array $cfg, string $json): void
     {
         $path = $this->cachePath($this->cacheKey($cfg));
         $tmp  = $path . '.' . getmypid() . '.tmp';
-        if (@file_put_contents($tmp, $json, LOCK_EX) !== false) {
+        if (@file_put_contents($tmp, sprintf("%.6F\n", microtime(true)) . $json, LOCK_EX) !== false) {
             @chmod($tmp, 0600);
             @rename($tmp, $path);
         } else {

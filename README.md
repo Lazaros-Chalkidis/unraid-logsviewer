@@ -32,15 +32,75 @@ Live auto-refresh, severity badges, search, filtering, syntax highlighting and e
 - **Export**: `.log`, `.txt` or `.json` from the widget, `.log`, `.json` or `.csv` from the Tool page, with the level of each line in the structured formats
 - **Responsive**: works from wide monitors down to phones
 - **Theme Support**: Black, Gray, Azure and White
+- **Languages**: English, Greek, German, French, Italian, Spanish, Portuguese (Portugal and Brazil), Russian, Swedish and Chinese (simplified and traditional), following the language chosen in Unraid
 - **Independent Settings**: Dashboard widget and Tool page configured separately, each with its own Automatic refresh, Autoscroll and Pause on hover
 - **Performance Friendly**: single-source polling, content hash detection, pre-compiled regex, smart tail limits
 
 ### Dashboard Widget PC Screen
-![Dashboard with Syntax Highlighting](screenshots/pc-dashboard-full-settings-syntax-on.png)
-![Dashboard with Docker Logs](screenshots/pc-dashboard-full-settings-syntax-on-docker.png)
+
+The server in the pictures, its containers and its logs are invented.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/pc-dashboard-full-settings-syntax-on.png" width="400" alt="The System menu, with syntax highlighting on"><br><sub>The System menu, with syntax highlighting on</sub></td>
+    <td align="center" width="50%"><img src="screenshots/pc-dashboard-full-settings-syntax-on-docker.png" width="400" alt="The Docker menu, green for a running container and red for a stopped one"><br><sub>The Docker menu, green for a running container and red for a stopped one</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-vms.png" width="400" alt="The log of a virtual machine"><br><sub>The log of a virtual machine</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-scripts.png" width="400" alt="The log of a user script, green while it runs"><br><sub>The log of a user script, green while it runs</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-container.png" width="400" alt="The log of a container"><br><sub>The log of a container</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-custom.png" width="400" alt="A custom log, here one with the date in its path"><br><sub>A custom log, here one with the date in its path</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-filter.png" width="400" alt="The Filter menu. A click on a counter under the log does the same"><br><sub>The Filter menu. A click on a counter under the log does the same</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-search.png" width="400" alt="Search marks the matches, Enter goes from one to the next"><br><sub>Search marks the matches, Enter goes from one to the next</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-syntax.png" width="400" alt="The Syntax menu, here for a log in JSON"><br><sub>The Syntax menu, here for a log in JSON</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-login.png" width="400" alt="Logins, successful or not, are announced in the bottom line"><br><sub>Logins, successful or not, are announced in the bottom line</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-new-lines.png" width="400" alt="What the last refresh brought"><br><sub>What the last refresh brought</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-no-answer.png" width="400" alt="When a refresh fails, the log stays with the reason and its time"><br><sub>When a refresh fails, the log stays with the reason and its time</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-taller.png" width="400" alt="Taller, by dragging the corner of the log"><br><sub>Taller, by dragging the corner of the log</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-trimmed.png" width="400" alt="The counters, the clock, the menus and the bottom line can be hidden"><br><sub>The counters, the clock, the menus and the bottom line can be hidden</sub></td>
+  </tr>
+</table>
 
 ### Tool Page PC Screen
-![Tool Page](screenshots/pc-tool-page-full-settings-syntax-on.png)
+
+<p align="center">
+  <img src="screenshots/pc-tool-page-full-settings-syntax-on.png" alt="Every source in the sidebar, with its state and its size"><br>
+  <sub>Every source in the sidebar, with its state and its size</sub>
+</p>
+
+<p align="center">
+  <img src="screenshots/tool-merge.png" alt="Merge, three logs in one list in the order things happened"><br>
+  <sub>Merge, three logs in one list in the order things happened</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/tool-level.png" width="400" alt="One level, with a click on its counter"><br><sub>One level, with a click on its counter</sub></td>
+    <td align="center" width="50%"><img src="screenshots/tool-filter.png" width="400" alt="The Filter menu, by threshold"><br><sub>The Filter menu, by threshold</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/tool-menu.png" width="400" alt="Select a few characters and right-click"><br><sub>Select a few characters and right-click</sub></td>
+    <td align="center" width="50%"><img src="screenshots/tool-filter-on.png" width="400" alt="Only the lines that contain them are left"><br><sub>Only the lines that contain them are left</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/tool-search.png" width="400" alt="Search keeps the lines that contain the text"><br><sub>Search keeps the lines that contain the text</sub></td>
+    <td align="center" width="50%"><img src="screenshots/tool-paused.png" width="400" alt="The pointer over the log holds it still"><br><sub>The pointer over the log holds it still</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/tool-refresh-off.png" width="400" alt="With Automatic refresh off there is a Refresh now button"><br><sub>With Automatic refresh off there is a Refresh now button</sub></td>
+    <td align="center" width="50%"><img src="screenshots/tool-vm.png" width="400" alt="A virtual machine on the Tool page"><br><sub>A virtual machine on the Tool page</sub></td>
+  </tr>
+</table>
 
 ## Installation
 
@@ -60,7 +120,7 @@ https://raw.githubusercontent.com/Lazaros-Chalkidis/unraid-logsviewer/main/logsv
 
 ## Configuration
 
-Go to **Settings → Logs Viewer** after installing. Four tabs: Dashboard, Tool, Backup and Alerts, each with their own settings.
+Go to **Settings → Logs Viewer Settings** after installing. Four tabs: Dashboard Widget, Tool Page, Backup Logs and Alerts, each with their own settings.
 The full-screen viewer lives under **Tools → Viewers Suite → Logs Viewer**.
 
 The [guide](GUIDE.md) walks through the parts that are not obvious the first time.
@@ -90,6 +150,13 @@ The [guide](GUIDE.md) walks through the parts that are not obvious the first tim
 
 ## Log Sources
 
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-sources.png" width="400" alt="System logs and containers. A container that is gone keeps its tick"><br><sub>System logs and containers. A container that is gone keeps its tick</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-sources-more.png" width="400" alt="Virtual machines, user scripts and custom logs"><br><sub>Virtual machines, user scripts and custom logs</sub></td>
+  </tr>
+</table>
+
 ### System Logs
 Syslog, Syslog Previous, Dmesg, Nginx Errors, GraphQL API, PHP Log, Libvirt. Selectable per page.
 
@@ -107,6 +174,13 @@ Add any log file under `/var/log`, `/mnt/user` or `/mnt/cache`. Paths are define
 
 A path can carry the date. `{YYYY}`, `{MM}` and `{DD}` are replaced with today's year, month and day, so `/var/log/hosts/{YYYY}/{MM}/{DD}/nginx/access.log` always points at today's file. Alerts pick up the new file on their own, and a backup takes the file of the day it runs.
 
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-custom-paths.png" width="400" alt="One list of custom logs for all four tabs"><br><sub>One list of custom logs for all four tabs</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-custom-refused.png" width="400" alt="A path outside the allowed folders is refused"><br><sub>A path outside the allowed folders is refused</sub></td>
+  </tr>
+</table>
+
 ## Log Backups
 
 Compressed backups of the log sources you enable (system, Docker, VMs, user scripts, custom) to a storage path of your choice.
@@ -122,6 +196,13 @@ Settings include:
 A backup folder the plugin creates is restricted to root (700) and every backup file is saved readable by root only (600), so backups are not exposed through Samba shares. A folder that already exists keeps its permissions.
 
 Backups are put together inside the backup folder, not in RAM, so a large log cannot use up the server's memory. Nothing is backed up while the array is stopped.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-backup.png" width="400" alt="Where the backups go, how often and for how long"><br><sub>Where the backups go, how often and for how long</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-calendar.png" width="400" alt="The calendar, with a download for each backup"><br><sub>The calendar, with a download for each backup</sub></td>
+  </tr>
+</table>
 
 ## Alerts
 
@@ -143,18 +224,120 @@ The alert system scans log sources at regular intervals and sends notifications 
 
 You can add your own rules on top of these.
 
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-rule.png" width="400" alt="A rule, with its pattern, severity, cooldown, tags and sources"><br><sub>A rule, with its pattern, severity, cooldown, tags and sources</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-history.png" width="400" alt="The alert history, where any rule can be muted"><br><sub>The alert history, where any rule can be muted</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-mitre.png" width="400" alt="MITRE ATT&amp;CK techniques, ready to add as tags"><br><sub>MITRE ATT&amp;CK techniques, ready to add as tags</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-not-saved.png" width="400" alt="A pattern that cannot work is not saved"><br><sub>A pattern that cannot work is not saved</sub></td>
+  </tr>
+</table>
+
 ## Export Formats
 
 | Format | Where | What is in the file |
 |--------|-------|---------------------|
-| `.log` | Widget and Tool page | The log as plain text |
+| `.log` | Widget and Tool page | The log as plain text. From Merge, each line starts with its source, such as `[Syslog]` |
 | `.txt` | Widget | The log as plain text |
 | `.json` | Widget | `timestamp`, `level` and `message` for each line, with `hostname` and `service` when the line has them |
-| `.json` | Tool page | `severity` and `line` for each line |
-| `.csv` | Tool page | The same two columns, `severity` and `line`. A line starting with `=`, `+`, `-` or `@` gets an apostrophe in front, so a spreadsheet does not run it as a formula |
+| `.json` | Tool page | `severity` and `line` for each line, and `source` when it comes from Merge |
+| `.csv` | Tool page | The same columns. A line starting with `=`, `+`, `-` or `@` gets an apostrophe in front, so a spreadsheet does not run it as a formula |
 
 ### Settings Page PC Screen
-![Settings Page](screenshots/pc-settings-page.png)
+
+<p align="center">
+  <img src="screenshots/pc-settings-page.png" alt="The Dashboard Widget tab, with two of its sections open"><br>
+  <sub>The Dashboard Widget tab, with two of its sections open</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/settings-tool.png" width="400" alt="The Tool page has its own settings"><br><sub>The Tool page has its own settings</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-layout.png" width="400" alt="The search, the export, the layout and the autoscroll of the widget"><br><sub>The search, the export, the layout and the autoscroll of the widget</sub></td>
+  </tr>
+</table>
+
+### Themes
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-black.png" width="400" alt="Black"><br><sub>Black</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-white.png" width="400" alt="White"><br><sub>White</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-azure.png" width="400" alt="Azure"><br><sub>Azure</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-gray.png" width="400" alt="Gray"><br><sub>Gray</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/tool-white.png" width="400" alt="The Tool page in White"><br><sub>The Tool page in White</sub></td>
+    <td align="center" width="50%"><img src="screenshots/tool-azure.png" width="400" alt="The Tool page in Azure"><br><sub>The Tool page in Azure</sub></td>
+  </tr>
+</table>
+
+### Log Colors and Text Size
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/preset-terminal.png" width="400" alt="Terminal"><br><sub>Terminal</sub></td>
+    <td align="center" width="50%"><img src="screenshots/preset-dim.png" width="400" alt="Dim"><br><sub>Dim</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/preset-contrast.png" width="400" alt="High Contrast"><br><sub>High Contrast</sub></td>
+    <td align="center" width="50%"><img src="screenshots/preset-midnight.png" width="400" alt="Midnight"><br><sub>Midnight</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/preset-ocean.png" width="400" alt="Ocean"><br><sub>Ocean</sub></td>
+    <td align="center" width="50%"><img src="screenshots/preset-monokai.png" width="400" alt="Monokai"><br><sub>Monokai</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/widget-own-color.png" width="400" alt="A background color of your own, the letters follow it"><br><sub>A background color of your own, the letters follow it</sub></td>
+    <td align="center" width="50%"><img src="screenshots/widget-large-text.png" width="400" alt="Large text"><br><sub>Large text</sub></td>
+  </tr>
+</table>
+
+### Languages
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-greek.png" width="400" alt="Greek"><br><sub>Greek</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-german.png" width="400" alt="German"><br><sub>German</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-french.png" width="400" alt="French"><br><sub>French</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-italian.png" width="400" alt="Italian"><br><sub>Italian</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-spanish.png" width="400" alt="Spanish"><br><sub>Spanish</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-portuguese.png" width="400" alt="Portuguese (Portugal)"><br><sub>Portuguese (Portugal)</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-portuguese-brazil.png" width="400" alt="Portuguese (Brazil)"><br><sub>Portuguese (Brazil)</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-russian.png" width="400" alt="Russian"><br><sub>Russian</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-swedish.png" width="400" alt="Swedish"><br><sub>Swedish</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-chinese.png" width="400" alt="Chinese (simplified)"><br><sub>Chinese (simplified)</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/lang-chinese-traditional.png" width="400" alt="Chinese (traditional)"><br><sub>Chinese (traditional)</sub></td>
+    <td align="center" width="50%"><img src="screenshots/lang-settings.png" width="400" alt="The settings in Greek"><br><sub>The settings in Greek</sub></td>
+  </tr>
+</table>
+
+### Phone
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/phone-widget.png" width="300" alt="The widget"><br><sub>The widget</sub></td>
+    <td align="center" width="50%"><img src="screenshots/phone-history.png" width="300" alt="The alert history"><br><sub>The alert history</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><img src="screenshots/phone-tool.png" width="300" alt="The Tool page"><br><sub>The Tool page</sub></td>
+    <td align="center" width="50%"><img src="screenshots/phone-merge.png" width="300" alt="Merge"><br><sub>Merge</sub></td>
+  </tr>
+</table>
 
 ## Development
 
@@ -175,7 +358,8 @@ unraid-logsviewer/
 ├── source/
 │   ├── css/                        # widget.css, tool.css, tool-logs.css, settings.css
 │   ├── js/                         # widget and tool page scripts
-│   ├── include/                    # api endpoint, alert scanner, tool page partials
+│   ├── include/                    # api endpoint, alert scanner, translation helper, tool page partials
+│   ├── languages/                  # one file per language, named with Unraid's code for it
 │   ├── event/                      # cron reload at boot, alert history saved at array stop
 │   ├── vendor/                     # hljs + prism (local bundles)
 │   ├── Logsviewer.page             # Dashboard widget
@@ -193,6 +377,22 @@ unraid-logsviewer/
 └── logsviewer.xml
 ```
 
+### Translations
+
+The pages follow the language chosen in Unraid. Every language is one file in `source/languages/`, named with Unraid's own code for it, and holds the English text on the left and the translation on the right:
+
+```js
+window.lvI18nMessages = {
+    "Add Rule": "Regel toevoegen",
+    "Every 2 days": "Om de 2 dagen",
+    "{count} sources merged": "{count} bronnen samengevoegd"
+};
+```
+
+To add one, Dutch for example, copy any of the files to `source/languages/nl_NL.js` and translate the right side. The names in braces are filled in by the code: keep them as they are and put them where the sentence needs them. Markup is shown as text. The build packs every file in the folder and nothing else has to change. A language without a file, and a text that a file does not have, show in English.
+
+In the code the English text is the key. PHP prints it with `lv_e('Text')`, `lv_t` returns it without escaping, and `lv_h` is for a text with markup in its placeholders. In JavaScript they are `LVI18n.e`, `LVI18n.t` and `LVI18n.h`.
+
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md)
@@ -208,7 +408,7 @@ Bug reports, feature requests or general feedback:
 
 ## License
 
-Copyright (C) 2026 Logs Viewer Unraid Plugin - Lazaros Chalkidis
+Copyright (C) 2026-27 Logs Viewer Unraid Plugin - Lazaros Chalkidis
 
 Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 See the `LICENSE` file for the full text.

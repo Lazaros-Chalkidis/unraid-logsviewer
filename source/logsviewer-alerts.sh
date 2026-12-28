@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================================
 # LOGS VIEWER
-# Copyright (C) 2026 Lazaros Chalkidis
+# Copyright (C) 2026-27 Lazaros Chalkidis
 # License: GPLv3
 # =========================================================================
 
@@ -23,4 +23,4 @@ fi
 ENABLED=$(grep '^ALERTS_ENABLED=' "$CFG" 2>/dev/null | cut -d'"' -f2)
 [ "$ENABLED" != "1" ] && exit 0
 
-$PHP -f "$SCAN"
+$PHP -f "$SCAN" "$@"

@@ -1,6 +1,6 @@
 /* ============================================================================
    LOGS VIEWER
-   Copyright (C) 2026 Lazaros Chalkidis
+   Copyright (C) 2026-27 Lazaros Chalkidis
    License: GPLv3
    ========================================================================= */
 
@@ -8,6 +8,7 @@ let logsviewer_cfg = {};
 let logsviewer_searchState = { term: '', hits: [], idx: -1 };
 let logsviewer_pauseHoverActive = false;
 let logsviewer_pendingEntry = null;
+let logsviewer_sourceOpening = false;
 let logsviewer_lastRenderKey = '';
 let logsviewer_systemFetchCounter = 0;
 
@@ -48,6 +49,13 @@ const LV_LEVEL_RULES = [
     { re: /\b(?:info|notice)\b/i,                                level: 'info'     },
 ];
 const LV_FILTER_LEVEL = { info: 'info', errors: 'error', warnings: 'warning', critical: 'critical' };
+const LV_NO_MATCH = {
+    info:     "[info] No matching lines for 'info' filter.",
+    errors:   "[info] No matching lines for 'errors' filter.",
+    warnings: "[info] No matching lines for 'warnings' filter.",
+    critical: "[info] No matching lines for 'critical' filter.",
+    auth:     "[info] No matching lines for 'auth' filter.",
+};
 const LV_RE_AUTH = /\b(?:auth|authentication|login|logout|oidc|token|jwt|sso)\b/i;
 
 let logsviewer_lightThemeCache = null;
@@ -68,6 +76,17 @@ function logsviewer_isLightTheme() {
     } catch (_) {}
     logsviewer_lightThemeCache = false;
     return false;
+}
+
+function logsviewer_logLuminance() {
+    const color = String(logsviewer_cfg.themePreset || 'default') === 'default' ? logsviewer_cfg.bgColor : '';
+    if (!color) return logsviewer_isLightTheme() ? 1 : 0;
+    const [r, g, b] = [1, 3, 5].map((i) => Math.pow(parseInt(color.slice(i, i + 2), 16) / 255, 2.2));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function logsviewer_isLightLog() {
+    return logsviewer_logLuminance() > 0.18;
 }
 
 function logsviewer_detectTheme() {
@@ -96,6 +115,10 @@ function logsviewer_findLogData(category, sourceName) {
 function logsviewer_mergeSourceData(category, scripts, singleSource) {
     if (singleSource && logsviewer_categoryData[category]) {
         var existing = logsviewer_categoryData[category];
+        if (!scripts.length) {
+            logsviewer_categoryData[category] = existing.filter(function(e) { return e.name !== singleSource; });
+            return;
+        }
         for (var si = 0; si < scripts.length; si++) {
             var merged = false;
             for (var ei = 0; ei < existing.length; ei++) {
@@ -134,7 +157,62 @@ function logsviewer_showSourceNote(category, source, text) {
     logsviewer_showLog({ name: source, log: text });
 }
 
+function logsviewer_failReason(jqXHR, textStatus) {
+    if (textStatus === 'timeout') return LVI18n.t('timeout');
+    if (textStatus === 'parsererror') return LVI18n.t('unexpected answer');
+    return jqXHR && jqXHR.status ? 'HTTP ' + jqXHR.status : LVI18n.t('network error');
+}
+
+function logsviewer_setRefreshError(text) {
+    var line = logsviewer_dom.toastLine;
+    if (!line) return;
+    var el = document.getElementById('logsviewer-fail-toast');
+    if (!el) {
+        if (!text) return;
+        el = document.createElement('div');
+        el.id = 'logsviewer-fail-toast';
+        el.className = 'logsviewer-selected-toast logsviewer-fail-toast';
+        el.setAttribute('aria-live', 'polite');
+        line.appendChild(el);
+    }
+    if (el.textContent === text) return;
+    el.textContent = el.title = text;
+    line.classList.toggle('logsviewer-toast-line--failed', text !== '');
+    logsviewer_layoutToasts();
+}
+
+function logsviewer_isShown(category, source) {
+    return category === logsviewer_activeCategory && (!source || source === logsviewer_getActiveSource());
+}
+
+function logsviewer_setClock(time) {
+    if (logsviewer_cfg.showTimestamp) $(logsviewer_dom.timestamp).text(new Date(time).toLocaleTimeString([], {hour12: false}));
+}
+
+function logsviewer_refreshDone(category, source, autoShow) {
+    var now = Date.now();
+    (logsviewer_categoryData[category] || []).forEach(function(e) {
+        if (!source || e.name === source) e.refreshed = now;
+    });
+    if (!autoShow || !logsviewer_isShown(category, source)) return;
+    logsviewer_sourceOpening = false;
+    logsviewer_setClock(now);
+    logsviewer_setRefreshError('');
+}
+
+function logsviewer_refreshFailed(category, source, reason, started) {
+    var entry = logsviewer_findLogData(category, source);
+    if (!entry || entry.refreshed > started || !logsviewer_isShown(category, source)) return;
+    var at = new Date(entry.refreshed);
+    var today = at.toDateString() === new Date().toDateString();
+    var time = today ? at.toLocaleTimeString([], {hour12: false}) : at.toLocaleString([], {hour12: false});
+    logsviewer_setClock(at);
+    logsviewer_setRefreshError(LVI18n.t('Refresh failed ({reason}) • showing the log of {time}', { reason: reason, time: time }));
+}
+
 function logsviewer_selectSource(cat, sourceName) {
+    logsviewer_sourceOpening = true;
+    logsviewer_setRefreshError('');
     logsviewer_activeCategory = cat;
     $('.logsviewer-cat-btn').removeClass('logsviewer-cat-btn--active');
     var $tabBtn = $('.logsviewer-cat-btn[data-category="' + cat + '"]');
@@ -151,7 +229,7 @@ function logsviewer_selectSource(cat, sourceName) {
 
     var entry = logsviewer_findLogData(cat, sourceName);
     if (entry) logsviewer_showLog(entry);
-    else logsviewer_showSourceNote(cat, sourceName, 'Loading…');
+    else logsviewer_showSourceNote(cat, sourceName, LVI18n.e('Loading…'));
 
     logsviewer_updateCompactIndicators(logsviewer_listSources(cat));
 }
@@ -160,7 +238,7 @@ function logsviewer_showLog(entry) {
     var logDisplay = $(logsviewer_dom.logs);
     if (!entry || !logDisplay.length) return;
 
-    if (logsviewer_cfg && logsviewer_cfg.pauseOnHover && logsviewer_pauseHoverActive) {
+    if (!logsviewer_sourceOpening && logsviewer_cfg && logsviewer_cfg.pauseOnHover && logsviewer_pauseHoverActive) {
         logsviewer_pendingEntry = entry;
         return;
     }
@@ -194,6 +272,8 @@ function logsviewer_showLog(entry) {
         }, 700);
 
     }
+
+    if (logsviewer_sourceOpening) logsviewer_autoscrollIfAllowed(logsviewer_dom.container, true);
 }
 
 let logsviewer_forceLoginUntil = 0;
@@ -211,6 +291,13 @@ function logsviewer_formatFileSize(bytes) {
     if (bytes < 1024) return bytes + ' B';
     if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / 1048576).toFixed(1) + ' MB';
+}
+
+function logsviewer_markPaused() {
+    var right = logsviewer_dom.toastRight;
+    if (!right || right.querySelector('.lv-toast-paused')) return;
+    var sep = right.children.length ? '<span class="lv-toast-sep"></span>' : '';
+    right.insertAdjacentHTML('afterbegin', '<span class="lv-toast-paused">' + LVI18n.e('Paused') + '</span>' + sep);
 }
 
 function logsviewer_updateToastRight(entry, badgeCounts) {
@@ -235,19 +322,19 @@ function logsviewer_updateToastRight(entry, badgeCounts) {
 
     if (totalKnown && logsviewer_prevTotalLines !== null && totalLines > logsviewer_prevTotalLines) {
         var diff = totalLines - logsviewer_prevTotalLines;
-        parts.push('<span class="lv-toast-newlines">+' + diff + ' new lines</span>');
+        parts.push('<span class="lv-toast-newlines">' + LVI18n.e('+{count} new lines', { count: diff }) + '</span>');
     }
 
     if (logsviewer_prevErrorCount !== null && errCount > logsviewer_prevErrorCount) {
         var errDiff = errCount - logsviewer_prevErrorCount;
         if (parts.length) parts.push('<span class="lv-toast-sep"></span>');
-        parts.push('<span class="lv-toast-newerrors">+' + errDiff + ' err</span>');
+        parts.push('<span class="lv-toast-newerrors">' + LVI18n.e('+{count} err', { count: errDiff }) + '</span>');
     }
 
     if (logsviewer_prevCriticalCount !== null && critCount > logsviewer_prevCriticalCount) {
         var critDiff = critCount - logsviewer_prevCriticalCount;
         if (parts.length) parts.push('<span class="lv-toast-sep"></span>');
-        parts.push('<span class="lv-toast-newcritical">+' + critDiff + ' crit</span>');
+        parts.push('<span class="lv-toast-newcritical">' + LVI18n.e('+{count} crit', { count: critDiff }) + '</span>');
     }
 
     if (fileSize > 0) {
@@ -260,6 +347,7 @@ function logsviewer_updateToastRight(entry, badgeCounts) {
     logsviewer_prevCriticalCount = critCount;
 
     right.innerHTML = parts.join('');
+    if (logsviewer_pauseHoverActive) logsviewer_markPaused();
 
     var panel = document.querySelector('.logsviewer-toast-panel');
     if (panel && parts.length) panel.style.display = '';
@@ -326,7 +414,7 @@ function logsviewer_updateSelectedToast() {
     if (!el) return;
     var label = logsviewer_getSelectedLabel();
     if (label) {
-        el.textContent = 'Selected: ' + label;
+        el.textContent = el.title = LVI18n.t('Selected: {source}', { source: label });
     }
 }
 
@@ -403,10 +491,10 @@ function logsviewer_checkLoginToast(rawText){
         localStorage.setItem(logsviewer_storageKey('logsviewer_last_login_event'), ev.id);
 
         const who = ev.user || 'user';
-        const ip  = ev.ip || 'unknown';
+        const ip  = ev.ip || LVI18n.t('unknown');
         const msg = (ev.type === 'success')
-            ? `Login successful: ${who} IP: ${ip}`
-            : `Login failed: ${who} IP: ${ip}`;
+            ? LVI18n.t('Login successful: {user} IP: {ip}', { user: who, ip: ip })
+            : LVI18n.t('Login failed: {user} IP: {ip}', { user: who, ip: ip });
 
         logsviewer_forceLoginUntil = Date.now() + 6500;
         logsviewer_showLoginToast(msg);
@@ -435,6 +523,7 @@ function logsviewer_fetchCategory(category, callback, opts, retried) {
     }
 
     var url = logsviewer_apiUrl('get_script_states', params);
+    var started = Date.now();
 
     $.ajax({ url: url, dataType: 'json', timeout: 15000 })
         .done(function(data, textStatus, jqXHR) {
@@ -444,18 +533,14 @@ function logsviewer_fetchCategory(category, callback, opts, retried) {
 
             if (data && data.unchanged === true) {
 
-                if (autoShow && category === logsviewer_activeCategory) {
-                    if (singleSource) logsviewer_showSourceNote(category, singleSource, 'No data returned for this source.');
-                    var timestampDisplay = $(logsviewer_dom.timestamp);
-                    if (timestampDisplay.length && logsviewer_cfg.showTimestamp) {
-                        timestampDisplay.text(new Date().toLocaleTimeString([], {hour12: false}));
-                    }
-                }
+                if (autoShow && singleSource) logsviewer_showSourceNote(category, singleSource, LVI18n.e('No data returned for this source.'));
+                logsviewer_refreshDone(category, singleSource, autoShow);
                 if (callback) callback(logsviewer_categoryData[category] || []);
                 return;
             }
 
             var scripts = Array.isArray(data) ? data : [];
+            scripts.forEach(function(s) { if (s.note) s.log = LVI18n.e(s.note, { name: s.display_name }); });
             logsviewer_mergeSourceData(category, scripts, singleSource);
             scripts.forEach(function(s) { logsviewer_syncDot(category, s); });
 
@@ -485,25 +570,23 @@ function logsviewer_fetchCategory(category, callback, opts, retried) {
                     var $nativeSelFb = $tabNow.find('.logsviewer-cat-native');
                     try { $nativeSelFb[0].value = scripts[0].name; } catch(_) {}
                 } else if (singleSource) {
-                    logsviewer_showSourceNote(category, singleSource, 'No data returned for this source.');
+                    logsviewer_showSourceNote(category, singleSource, LVI18n.e('No data returned for this source.'));
                 }
 
                 logsviewer_updateCompactIndicators(logsviewer_listSources(category));
-
-                var timestampDisplay = $(logsviewer_dom.timestamp);
-                if (timestampDisplay.length && logsviewer_cfg.showTimestamp) {
-                    timestampDisplay.text(new Date().toLocaleTimeString([], {hour12: false}));
-                }
             }
 
             }
+            logsviewer_refreshDone(category, singleSource, autoShow);
 
             if (callback) callback(scripts);
         })
-        .fail(function(jqXHR) {
+        .fail(function(jqXHR, textStatus) {
             var failed = function() {
                 if (autoShow && singleSource) {
-                    logsviewer_showSourceNote(category, singleSource, 'Failed to fetch logs (' + (jqXHR && jqXHR.status ? 'HTTP ' + jqXHR.status : 'network error') + ').');
+                    var reason = logsviewer_failReason(jqXHR, textStatus);
+                    logsviewer_showSourceNote(category, singleSource, LVI18n.e('Failed to fetch logs ({reason}).', { reason: reason }));
+                    logsviewer_refreshFailed(category, singleSource, reason, started);
                 }
                 if (callback) callback([]);
             };
@@ -598,18 +681,6 @@ function logsviewer_setFilterValue(filterValue) {
     sel.val(filterValue).trigger('change');
 }
 
-function logsviewer_getFilterLabel(filter) {
-    const labels = {
-        none: 'none',
-        info: 'info',
-        errors: 'errors',
-        warnings: 'warnings',
-        critical: 'critical',
-        auth: 'auth',
-    };
-    return labels[filter] || String(filter || 'none');
-}
-
 function logsviewer_lineLevel(line) {
     for (var i = 0; i < LV_LEVEL_RULES.length; i++) {
         if (LV_LEVEL_RULES[i].re.test(line)) return LV_LEVEL_RULES[i].level;
@@ -652,10 +723,10 @@ function logsviewer_syncBadgeSelection(filterValue) {
 
 function logsviewer_updateBadges(counts) {
     const badges = [
-        { key: 'info',     id: '#logsviewer-badge-info',     label: 'Info',     filter: 'info',     numClass: 'logsviewer-count--info' },
-        { key: 'error',    id: '#logsviewer-badge-errors',   label: 'Errors',   filter: 'errors',   numClass: 'logsviewer-count--error' },
-        { key: 'warning',  id: '#logsviewer-badge-warnings', label: 'Warnings', filter: 'warnings', numClass: 'logsviewer-count--warning' },
-        { key: 'critical', id: '#logsviewer-badge-critical', label: 'Critical', filter: 'critical', numClass: 'logsviewer-count--critical' },
+        { key: 'info',     id: '#logsviewer-badge-info',     label: 'Info',     title: 'Set filter: info (Info = {count})',         filter: 'info' },
+        { key: 'error',    id: '#logsviewer-badge-errors',   label: 'Errors',   title: 'Set filter: errors (Errors = {count})',     filter: 'errors' },
+        { key: 'warning',  id: '#logsviewer-badge-warnings', label: 'Warnings', title: 'Set filter: warnings (Warnings = {count})', filter: 'warnings' },
+        { key: 'critical', id: '#logsviewer-badge-critical', label: 'Critical', title: 'Set filter: critical (Critical = {count})', filter: 'critical' },
     ];
 
     badges.forEach(b => {
@@ -664,10 +735,10 @@ function logsviewer_updateBadges(counts) {
 
         const v = Number(counts[b.key] || 0);
 
-        el.innerHTML = `<span class="logsviewer-badge-label">${b.label}</span> <span class="logsviewer-badge-count ${b.numClass}">${v}</span>`;
+        el.innerHTML = `<span class="logsviewer-badge-label">${LVI18n.e(b.label)}</span> <span class="logsviewer-badge-count">${v}</span>`;
         el.classList.toggle('is-zero', v === 0);
         el.dataset.filter = b.filter;
-        el.title = `Set filter: ${b.filter} (${b.label} = ${v})`;
+        el.title = LVI18n.t(b.title, { count: v });
     });
 
     logsviewer_updateProportionStrip(counts);
@@ -812,7 +883,7 @@ function logsviewer_updateSearchToast(count) {
         return;
     }
     const num = Number(count) || 0;
-    const label = (num === 1) ? 'match' : 'matches';
+    const label = (num === 1) ? LVI18n.e('match') : LVI18n.e('matches');
 
     toast.html(`<span class="lv-toast-num">${num}</span> <span class="lv-toast-label">${label}</span>`).show();
 
@@ -835,6 +906,11 @@ function logsviewer_layoutToastsImpl(){
     const line = $(logsviewer_dom.toastLine);
 
     if(!line.length) return;
+
+    if (line.hasClass('logsviewer-toast-line--failed')) {
+        $('.logsviewer-toast-panel').show();
+        return;
+    }
 
     const searchToast = $('#logsviewer-search-toast');
     const perfToast = $('#logsviewer-perf-toast');
@@ -933,23 +1009,12 @@ function logsviewer_ensureSearchUi() {
     if (!logsviewer_cfg.searchEnabled) return;
     if ($('#logsviewer-search-input').length) return;
 
-    const headerRight = $('.logsviewer-header__right');
-    if (!headerRight.length) return;
-
-    let inputsRow = headerRight.find('.logsviewer-header__inputs').first();
-    if (!inputsRow.length) {
-        inputsRow = $('<div class="logsviewer-header__inputs"></div>');
-        const controls = headerRight.find('.logsviewer-header__controls').first();
-        if (controls.length) {
-            inputsRow.insertAfter(controls);
-        } else {
-            headerRight.append(inputsRow);
-        }
-    }
+    const inputsRow = $('.logsviewer-header__inputs').first();
+    if (!inputsRow.length) return;
 
     const ui = $(`
-      <div class="logsviewer-search logsviewer-search--header" aria-label="Search logs">
-        <input id="logsviewer-search-input" type="text" placeholder="Search..." autocomplete="off" />
+      <div class="logsviewer-search logsviewer-search--header" aria-label="${LVI18n.e('Search logs')}">
+        <input id="logsviewer-search-input" type="text" placeholder="${LVI18n.e('Search...')}" autocomplete="off" />
       </div>
     `);
 
@@ -1067,7 +1132,7 @@ function logsviewer_loadHighlightJs(callback) {
         const cssLink = document.createElement('link');
         cssLink.rel = 'stylesheet';
 
-        cssLink.href = '/plugins/logsviewer/vendor/hljs/' + (logsviewer_isLightTheme() ? 'github' : 'github-dark') + '.min.css';
+        cssLink.href = '/plugins/logsviewer/vendor/hljs/' + (logsviewer_isLightLog() ? 'github' : 'github-dark') + '.min.css';
         cssLink.setAttribute('data-logsviewer-hljs-css', '1');
         document.head.appendChild(cssLink);
     }
@@ -1114,7 +1179,7 @@ function logsviewer_loadPrism(callback) {
     if (!document.querySelector('link[data-logsviewer-prism-css]')) {
         const cssLink = document.createElement('link');
         cssLink.rel = 'stylesheet';
-        cssLink.href = '/plugins/logsviewer/vendor/prism/' + (logsviewer_isLightTheme() ? 'prism' : 'prism-okaidia') + '.css';
+        cssLink.href = '/plugins/logsviewer/vendor/prism/' + (logsviewer_isLightLog() ? 'prism' : 'prism-okaidia') + '.css';
         cssLink.setAttribute('data-logsviewer-prism-css', '1');
         document.head.appendChild(cssLink);
     }
@@ -1493,8 +1558,11 @@ function logsviewer_renderLog(logDisplay, rawText, totalLinesFromApi) {
     const filter = logsviewer_getFilterValue();
     const searchTerm = String(logsviewer_searchState.term || '').trim();
 
+    const apiTotal = filter === 'none' && totalLinesFromApi != null && Number.isFinite(Number(totalLinesFromApi)) && (!logsviewer_cfg.tailLines || logsviewer_cfg.tailLines <= 0);
+
     var renderKey = logsviewer_quickHash(rawText) + '|' + filter + '|' + logsviewer_currentSyntax + '|' + searchTerm;
     if (renderKey === logsviewer_lastRenderKey) {
+        if (logsviewer_cfg.showTotalLines && apiTotal) logsviewer_setTotalLinesValue(Number(totalLinesFromApi));
         return;
     }
     logsviewer_lastRenderKey = renderKey;
@@ -1513,7 +1581,7 @@ function logsviewer_renderLog(logDisplay, rawText, totalLinesFromApi) {
     const noMatch = filter !== 'none' && String(filtered).trim() === '';
 
     if (logsviewer_cfg.showTotalLines) {
-        if (filter === 'none' && totalLinesFromApi != null && Number.isFinite(Number(totalLinesFromApi)) && (!logsviewer_cfg.tailLines || logsviewer_cfg.tailLines <= 0)) {
+        if (apiTotal) {
             logsviewer_setTotalLinesValue(Number(totalLinesFromApi));
         } else {
             logsviewer_setTotalLinesValue(logsviewer_countLines(filtered));
@@ -1546,7 +1614,7 @@ if (logsviewer_cfg.syntaxEnabled && logsviewer_currentSyntax !== 'plaintext') {
 
             if (tailN > 0 && tooBigByLines && (lineCount > tailN)) {
                 filtered = logsviewer_tailText(filtered, tailN);
-                if (showPerfToastAllowed) logsviewer_showPerfToast(`Large log • Syntax: last ${tailN}`);
+                if (showPerfToastAllowed) logsviewer_showPerfToast(LVI18n.t('Large log • Syntax: last {count}', { count: tailN }));
             } else if (tooBigByChars) {
 
                 const avgCharsPerLine = Math.max(1, Math.ceil(charCount / Math.max(1, lineCount)));
@@ -1556,10 +1624,10 @@ if (logsviewer_cfg.syntaxEnabled && logsviewer_currentSyntax !== 'plaintext') {
 
                 if (lineCount > maxSafeLines) {
                     filtered = logsviewer_tailText(filtered, maxSafeLines);
-                    if (showPerfToastAllowed) logsviewer_showPerfToast(`Large log • Syntax: last ${maxSafeLines}`);
+                    if (showPerfToastAllowed) logsviewer_showPerfToast(LVI18n.t('Large log • Syntax: last {count}', { count: maxSafeLines }));
                 } else {
 
-                    if (showPerfToastAllowed) logsviewer_showPerfToast('Syntax disabled for performance');
+                    if (showPerfToastAllowed) logsviewer_showPerfToast(LVI18n.t('Syntax disabled for performance'));
 	                    prismCanHighlight = false;
                 }
             } else {
@@ -1594,7 +1662,7 @@ if (logsviewer_cfg.syntaxEnabled && logsviewer_currentSyntax !== 'plaintext') {
         if (hljsLineCount > hljsMaxLines) {
 
             filtered = logsviewer_tailText(filtered, hljsMaxLines);
-            logsviewer_showPerfToast(`Large log • Syntax: last ${hljsMaxLines}`);
+            logsviewer_showPerfToast(LVI18n.t('Large log • Syntax: last {count}', { count: hljsMaxLines }));
         }
 
         if (window.hljs) {
@@ -1604,7 +1672,7 @@ if (logsviewer_cfg.syntaxEnabled && logsviewer_currentSyntax !== 'plaintext') {
 }
 
     if (noMatch) {
-        filtered = `[info] No matching lines for '${logsviewer_getFilterLabel(filter)}' filter.`;
+        filtered = LVI18n.e(LV_NO_MATCH[filter]);
     } else {
         filtered = logsviewer_highlightLevels(filtered);
         filtered = logsviewer_applySearchHighlight(filtered);
@@ -1641,12 +1709,12 @@ if (logsviewer_cfg.syntaxEnabled && logsviewer_currentSyntax !== 'plaintext') {
     });
 }
 
-function logsviewer_autoscrollIfAllowed(scrollTarget) {
+function logsviewer_autoscrollIfAllowed(scrollTarget, opening) {
     if (!scrollTarget) return;
     if (!$(logsviewer_dom.autoscroll).prop('checked')) return;
     requestAnimationFrame(function() {
         const config = logsviewer_cfg || {};
-        if (config.pauseOnHover && logsviewer_pauseHoverActive) return;
+        if (!opening && config.pauseOnHover && logsviewer_pauseHoverActive) return;
         if (!$(logsviewer_dom.autoscroll).prop('checked')) return;
         scrollTarget.scrollTop = scrollTarget.scrollHeight;
     });
@@ -1657,9 +1725,9 @@ function logsviewer_applyAutoscrollUiState(isOn) {
     if (!title.length) return;
 
     const stateClass = isOn ? 'logsviewer-autoscroll-state--on' : 'logsviewer-autoscroll-state--off';
-    const stateText  = isOn ? 'On' : 'Off';
+    const stateText  = isOn ? LVI18n.e('On') : LVI18n.e('Off');
 
-    title.html(`Autoscroll <span class="logsviewer-autoscroll-state ${stateClass}">${stateText}</span>`);
+    title.html(`${LVI18n.e('Autoscroll')} <span class="logsviewer-autoscroll-state ${stateClass}">${stateText}</span>`);
 }
 
 function logsviewer_getSelectedScriptName() {
@@ -1934,9 +2002,17 @@ function logsviewer_applyConfig() {
         logPanel.style.setProperty('--logsviewer-log-bg', bgColor || (logsviewer_isLightTheme() ? '#ffffff' : '#1b1b1b'));
     }
 
+    const lum = logsviewer_logLuminance();
+    const letters = [logsviewer_isLightLog() ? 'logsviewer-on-light' : 'logsviewer-on-dark'];
+    if (lum > 0.1 && lum < 0.35) letters.push('logsviewer-on-mid');
+    logPanel.classList.add(...letters);
+
     if (!logsviewer_isLightTheme() && preset === 'default' && bgColor) {
         var _toastEl = document.querySelector('.logsviewer-toast-panel');
-        if (_toastEl) _toastEl.style.background = bgColor;
+        if (_toastEl) {
+            _toastEl.style.background = bgColor;
+            _toastEl.classList.add(...letters);
+        }
     }
 
     document.documentElement.style.removeProperty('--logsviewer-log-bg');
@@ -2056,14 +2132,7 @@ $(function() {
     if (config.pauseOnHover) {
         $(document).on('mouseenter', '#logsviewer-container', function(){
             logsviewer_pauseHoverActive = true;
-            var right = logsviewer_dom.toastRight;
-            if (right && config.pauseOnHover) {
-                var existing = right.querySelector('.lv-toast-paused');
-                if (!existing) {
-                    var sep = right.children.length ? '<span class="lv-toast-sep"></span>' : '';
-                    right.insertAdjacentHTML('afterbegin', '<span class="lv-toast-paused">Paused</span>' + sep);
-                }
-            }
+            logsviewer_markPaused();
         });
         $(document).on('mouseleave', '#logsviewer-container', function(){
             logsviewer_pauseHoverActive = false;
@@ -2310,12 +2379,7 @@ $(function() {
     if (firstSource) {
         var firstCategory = firstItem.closest('.logsviewer-cat-btn').attr('data-category');
         logsviewer_selectSource(firstCategory, firstSource);
-        if (logsviewer_tileShown()) {
-            logsviewer_fetchCategory(firstCategory, function() {
-                var logContainer = $(logsviewer_dom.container);
-                logsviewer_autoscrollIfAllowed(logContainer.length ? logContainer.get(0) : null);
-            }, { source: firstSource });
-        }
+        if (logsviewer_tileShown()) logsviewer_fetchCategory(firstCategory, null, { source: firstSource });
     }
 
     var polling = !!config.refreshEnabled && config.refreshInterval > 0;
