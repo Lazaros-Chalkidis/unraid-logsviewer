@@ -1614,6 +1614,7 @@ if (is_readable($_lvVersionFile)) {
               $('#lv' + scope + 'DockerUnavailable').show();
               $('#lv' + scope + 'DockerActions').hide();
             }
+            lvSetContainers(data.docker);
 
             if (data.vm && data.vm.available) {
               var vmHtml = '';
@@ -2096,7 +2097,7 @@ if (is_readable($_lvVersionFile)) {
         { name: 'Out of Memory', pattern: 'Out of memory|oom-killer|OOM', is_regex: true, severity: 'critical', sources: ['syslog', 'dmesg'], cooldown: '900' },
         { name: 'Kernel Panic', pattern: 'kernel panic|BUG:|Oops:', is_regex: true, severity: 'critical', sources: ['syslog', 'dmesg'], cooldown: '300' },
         { name: 'Array Error', pattern: 'md/unraid.*error|array.*error|parity.*error', is_regex: true, severity: 'critical', sources: ['syslog'], cooldown: '300' },
-        { name: 'Docker Crash', pattern: 'panic|fatal error|segmentation fault|core dumped|unhandled exception|out ?of ?memory|exit(ed with)? (code|status) [1-9]', is_regex: true, severity: 'warning', sources: ['docker'], cooldown: '300' }
+        { name: 'Docker Crash', pattern: 'panic|fatal error|segmentation fault|core dumped|unhandled exception(?! in task)|out ?of ?memory|exit(ed with)? (code|status) (?!130\\b|143\\b)[1-9]', is_regex: true, severity: 'warning', sources: ['docker'], cooldown: '300' }
       ];
 
       var _lvMitreTechniques = [
@@ -2162,6 +2163,30 @@ if (is_readable($_lvVersionFile)) {
         return html;
       }
 
+      var _lvContainers = null;
+
+      function lvBuildContainerOptions() {
+        return '<option value="">' + LVI18n.e('+ Add container...') + '</option>' + (_lvContainers || []).map(function(name) {
+          return '<option value="' + lvEscAttr(name) + '">' + lvEscAttr(name) + '</option>';
+        }).join('');
+      }
+
+      function lvSetContainers(docker) {
+        _lvContainers = docker && docker.available ? docker.sources.map(function(c) { return c.name; }) : null;
+        $('.lv-alert-rule-container-picker').html(lvBuildContainerOptions());
+      }
+
+      function lvLoadContainers() {
+        if (_lvContainers) return;
+        _lvContainers = [];
+        lvApi({
+          data: { action: 'discover_sources' },
+          timeout: 30000,
+          success: function(data) { lvSetContainers(data.docker); },
+          error: function() { _lvContainers = null; }
+        });
+      }
+
       var _lvCooldownOptions = [
         { value: '0', label: 'None (every match)' },
         { value: '300', label: '5 minutes' },
@@ -2189,6 +2214,8 @@ if (is_readable($_lvVersionFile)) {
         var checked = (rule.enabled !== false) ? ' checked' : '';
         var regexChecked = rule.is_regex ? ' checked' : '';
         var tagsStr = Array.isArray(rule.tags) ? rule.tags.join(', ') : '';
+        var exceptStr = Array.isArray(rule.except) ? rule.except.join(', ') : '';
+        var hasDocker = (rule.sources || []).indexOf('docker') !== -1;
         var showNew = !lvIsTagsBadgeDismissed();
         var newBadge = showNew ? '<span class="lv-tags-new-badge">' + LVI18n.e('NEW') + '</span>' : '';
 
@@ -2219,6 +2246,12 @@ if (is_readable($_lvVersionFile)) {
             '<div class="lv-alert-rule-row">' +
               '<span class="lv-alert-rule-lbl">' + LVI18n.e('Sources') + '</span>' +
               '<div class="lv-alert-rule-sources">' + lvRenderSourceCheckboxes(rule.sources || []) + '</div>' +
+            '</div>' +
+            '<div class="lv-alert-rule-row lv-alert-rule-row--tags lv-alert-rule-row--except"' + (hasDocker ? '' : ' style="display:none"') + '>' +
+              '<span class="lv-alert-rule-lbl">' + LVI18n.e('Except') + '</span>' +
+              '<select class="lv-alert-rule-mitre-picker lv-alert-rule-container-picker">' + lvBuildContainerOptions() + '</select>' +
+              '<input type="text" class="lv-alert-rule-except" value="' + lvEscAttr(exceptStr) + '" placeholder="' + LVI18n.e('e.g. nextcloud, redis') + '">' +
+              '<span class="lv-alert-rule-hint">' + LVI18n.e('Containers this rule leaves out, separated by commas.') + '</span>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -2269,7 +2302,8 @@ if (is_readable($_lvVersionFile)) {
             sources: sources,
             cooldown: $r.find('.lv-alert-rule-cooldown').val(),
             enabled: $r.find('.lv-alert-rule-enabled').is(':checked'),
-            tags: tags
+            tags: tags,
+            except: String($r.find('.lv-alert-rule-except').val() || '').match(/[a-zA-Z0-9._-]+/g) || []
           });
         });
         _lvAlertRules = rules;
@@ -2320,6 +2354,7 @@ if (is_readable($_lvVersionFile)) {
           $(this).data('rule-id', _lvAlertRules[i].id || lvGenRuleId());
         });
         lvSerializeRules();
+        if ($('#lvAlertRulesList input[value="docker"]:checked').length) lvLoadContainers();
       }
 
       $('#lvAlertAddRule').on('click', function() {
@@ -2361,25 +2396,26 @@ if (is_readable($_lvVersionFile)) {
         var f = document.forms['scriptlogs_settings']; if (f && typeof enableApplyAndMarkDirty === 'function') enableApplyAndMarkDirty(f);
       });
 
+      $(document).on('change', '.lv-alert-rule-sources input[value="docker"]', function() {
+        $(this).closest('.lv-alert-rule').find('.lv-alert-rule-row--except').toggle(this.checked);
+        if (this.checked) lvLoadContainers();
+      });
+
       $(document).on('change', '.lv-alert-rule-mitre-picker', function() {
         var $picker = $(this);
-        var techId = String($picker.val() || '').trim();
-        if (!techId) return;
+        var picked = String($picker.val() || '').trim();
+        if (!picked) return;
 
-        var $tagsInput = $picker.closest('.lv-alert-rule-row--tags').find('.lv-alert-rule-tags');
-        var current = String($tagsInput.val() || '')
+        var $input = $picker.closest('.lv-alert-rule-row--tags').find('input');
+        var current = String($input.val() || '')
                         .split(',')
                         .map(function(t) { return t.trim(); })
                         .filter(Boolean);
 
-        var already = current.some(function(t) { return t.toLowerCase() === techId.toLowerCase(); });
+        var already = current.some(function(t) { return t.toLowerCase() === picked.toLowerCase(); });
         if (!already) {
-          current.push(techId);
-          $tagsInput.val(current.join(', ')).trigger('input');
-
-          var origBorder = $tagsInput[0].style.borderColor;
-          $tagsInput.css('border-color', 'var(--lv-accent)');
-          setTimeout(function() { $tagsInput.css('border-color', origBorder || ''); }, 350);
+          current.push(picked);
+          $input.val(current.join(', ')).trigger('input');
         }
 
         $picker.val('');

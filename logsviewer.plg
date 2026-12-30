@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
  <!ENTITY name "logsviewer">
  <!ENTITY author "Lazaros Chalkidis">
- <!ENTITY version "2026.12.28">
+ <!ENTITY version "2026.12.30">
  <!ENTITY branch "main">
  <!ENTITY gitURL "https://github.com/Lazaros-Chalkidis/unraid-logsviewer">
  <!ENTITY pluginURL "&gitURL;/releases/download/&version;/&name;-&version;.txz">
  <!ENTITY selfURL "&gitURL;/raw/&branch;/&name;.plg">
- <!ENTITY md5 "394459997c23e8a842ce8b9f0e089438">
+ <!ENTITY md5 "bbaa39ae919daa0bfc3109624990b4ba">
  <!ENTITY launch "Settings/LogsviewerSettings">
 ]>
 
@@ -20,6 +20,16 @@ Real-time system, Docker and VM log viewer with dashboard widget and dedicated T
 <CHANGES><![CDATA[
 
 # Logs Viewer
+
+## 2026.12.30
+
+### New Features
+
+- Containers can be left out of an alert rule, Docker Crash for example. With Docker (all containers) ticked under Sources, an Except row appears below it: pick the containers from the list or type their names. Every other container is still watched, and so are the ones you add later. Requested by Revan335.
+
+### Fixed
+
+- Docker Crash from Add Common Rules also alerted when a container was only told to stop, by a restart or an update for example, and when a task failed inside a container that kept running, as in TubeSync. It no longer does. Rules you already have are not changed. To get the new one, remove your Docker Crash rule and press Add Common Rules again. Reported by Revan335.
 
 ## 2026.12.28
 

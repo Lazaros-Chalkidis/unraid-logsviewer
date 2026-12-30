@@ -210,6 +210,7 @@ The alert system scans log sources at regular intervals and sends notifications 
 
 **How it works:**
 - Define rules with a name, text or regex pattern, target sources and severity level. Any source can be targeted, including user script and custom logs
+- A rule for Docker watches every container, except the ones you name in it
 - Set a cooldown per rule to avoid repeated notifications for the same event
 - The scanner runs as a cron job every 1, 2 or 5 minutes depending on your setting
 - Matches are logged in the alert history (visible in the Settings page) and pushed as Unraid notifications
@@ -226,7 +227,7 @@ You can add your own rules on top of these.
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="screenshots/settings-rule.png" width="400" alt="A rule, with its pattern, severity, cooldown, tags and sources"><br><sub>A rule, with its pattern, severity, cooldown, tags and sources</sub></td>
+    <td align="center" width="50%"><img src="screenshots/settings-rule.png" width="400" alt="A rule, with its pattern, severity, cooldown, tags and sources, and a container it leaves out"><br><sub>A rule, with its pattern, severity, cooldown, tags and sources, and a container it leaves out</sub></td>
     <td align="center" width="50%"><img src="screenshots/settings-history.png" width="400" alt="The alert history, where any rule can be muted"><br><sub>The alert history, where any rule can be muted</sub></td>
   </tr>
   <tr>

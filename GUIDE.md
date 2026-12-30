@@ -393,6 +393,10 @@ A rule has:
 - **Sources**, the logs it looks in: the system logs, every custom log, every
   user script, and **Docker (all containers)**. One that no longer exists
   says "not found" and stays in the rule until you untick it
+- **Except**, which appears once **Docker (all containers)** is ticked: the
+  containers this rule leaves out. Pick them from the menu or type their
+  names, separated by commas. Every other container is watched, and so is one
+  you add later
 
 The scanner only reads what was written since its previous pass, and only in
 logs that some rule looks at. A rule that is new to a log starts with what is
@@ -411,7 +415,9 @@ previous pass, error output included, going back two scan intervals at most
 and never past the moment alerts were switched on.
 A container that has just stopped is read one last time, so the lines it
 wrote on its way down are not missed. A container whose lines Docker does not
-hand over within 30 seconds is skipped in that pass.
+hand over within 30 seconds is skipped in that pass. A container that every
+rule for Docker leaves out is not read, and what it wrote in the meantime is
+not reported when a rule takes it back.
 
 A match sends an Unraid notification, titled with the rule and the source and
 carrying the line, and adds an entry to **Alert history** with the time, the
@@ -427,8 +433,10 @@ its way down. After a power cut the entries since the last stop are missing.
 permanently, at once and without Apply. A muted rule is skipped entirely: no
 notification and no history, and what a log gets in the meantime is not
 reported when the mute ends. The same menu unmutes it, and removing a rule
-removes its mute. **Scan now** runs a pass straight away, or says that one is
-already running, and **Clear History** empties the list after asking.
+removes its mute. A mute holds for every source of the rule. To quiet a single
+container, name it under **Except** in the rule. **Scan now** runs a pass
+straight away, or says that one is already running, and **Clear History**
+empties the list after asking.
 
 One thing to know: Reset to Defaults on this tab empties the rule list.
 

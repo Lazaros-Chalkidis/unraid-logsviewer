@@ -1,6 +1,16 @@
 
 # Logs Viewer
 
+## 2026.12.30
+
+### New Features
+
+- Containers can be left out of an alert rule, Docker Crash for example. With Docker (all containers) ticked under Sources, an Except row appears below it: pick the containers from the list or type their names. Every other container is still watched, and so are the ones you add later. Requested by Revan335.
+
+### Fixed
+
+- Docker Crash from Add Common Rules also alerted when a container was only told to stop, by a restart or an update for example, and when a task failed inside a container that kept running, as in TubeSync. It no longer does. Rules you already have are not changed. To get the new one, remove your Docker Crash rule and press Add Common Rules again. Reported by Revan335.
+
 ## 2026.12.28
 
 ### New Features

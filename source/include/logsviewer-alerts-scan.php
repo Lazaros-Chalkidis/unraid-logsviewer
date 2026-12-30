@@ -147,6 +147,7 @@ if (!function_exists('lv_alert_clean_rules')) {
         foreach ($rules as $rule) {
             if (!is_array($rule)) continue;
             $severity = $rule['severity'] ?? '';
+            $except   = array_values(preg_grep('/^[a-zA-Z0-9._-]+$/D', $list($rule['except'] ?? [])));
             $clean[]  = [
                 'id'       => $text($rule['id'] ?? ''),
                 'name'     => $text($rule['name'] ?? 'Unnamed'),
@@ -157,7 +158,7 @@ if (!function_exists('lv_alert_clean_rules')) {
                 'cooldown' => $text($rule['cooldown'] ?? '0'),
                 'enabled'  => !empty($rule['enabled']),
                 'tags'     => $list($rule['tags'] ?? []),
-            ];
+            ] + ($except ? ['except' => $except] : []);
         }
         return $clean;
     }
@@ -409,7 +410,14 @@ if (!function_exists('lv_run_alerts_scan')) {
                 $place = isset($offsets['docker:' . $container]) ? (int)$offsets['docker:' . $container] : null;
                 if (!$live && (int)strtotime($finished) < max($place ?? $now - $interval * 60, $floor)) continue;
 
-                $until = time() - ($live ? 1 : 0);
+                $until   = time() - ($live ? 1 : 0);
+                $ctRules = array_filter($dockerRules, fn($r) => !in_array(strtolower($container), array_map('strtolower', $r['except'] ?? []), true));
+                if (!$ctRules) {
+                    $offsets['docker:' . $container] = $until;
+                    $store();
+                    continue;
+                }
+
                 $since = max($place ?? $until - $interval * 60, $until - 2 * $interval * 60, $floor);
                 $out = @popen(lv_cmd('docker', 'logs --since ' . escapeshellarg(gmdate('Y-m-d\TH:i:s\Z', $since)) . ' --until ' . escapeshellarg(gmdate('Y-m-d\TH:i:s\Z', $until)) . ' ' . escapeshellarg($container) . ' 2>&1', 30), 'r');
                 if (!$out) continue;
@@ -417,7 +425,7 @@ if (!function_exists('lv_run_alerts_scan')) {
                 while (($line = fgets($out, 1048576)) !== false) {
                     $line = trim($line);
                     if ($line === '') continue;
-                    foreach ($dockerRules as $ruleKey => $rule) {
+                    foreach ($ctRules as $ruleKey => $rule) {
                         $pattern = $rule['pattern'];
                         if ($pattern === '' || isset($hits[$ruleKey])) continue;
                         if ($rule['is_regex']) {
@@ -430,7 +438,7 @@ if (!function_exists('lv_run_alerts_scan')) {
                 if (pclose($out) !== 0) continue;
                 $offsets['docker:' . $container] = $until;
 
-                foreach ($dockerRules as $ruleKey => $rule) {
+                foreach ($ctRules as $ruleKey => $rule) {
                     if (!isset($hits[$ruleKey])) continue;
 
                     $cooldown = (int)$rule['cooldown'];
